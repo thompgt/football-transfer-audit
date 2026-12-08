@@ -1,0 +1,23 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "audit-ui",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": [
+        "-m",
+        "app"
+      ],
+      "port": 8050
+    },
+    {
+      "name": "audit-ui-waitress",
+      "runtimeExecutable": ".venv/Scripts/waitress-serve.exe",
+      "runtimeArgs": [
+        "--port=8051",
+        "app.main:server"
+      ],
+      "port": 8051
+    }
+  ]
+}
