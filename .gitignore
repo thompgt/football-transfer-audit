@@ -31,3 +31,6 @@ nbconvert_out/
 # OS noise
 .DS_Store
 Thumbs.db
+
+# Fitted explorer model cache for the UI (rebuilt automatically)
+.cache/
