@@ -515,9 +515,10 @@ pytest                                # 36 known-answer tests
 python -m pytest tests/test_matching.py -v   # the join-bias tests specifically
 ```
 
-CI (`.github/workflows/ci.yml`) runs lint, the test suite, `scripts/run_audit.py`,
-and a check that the committed `results/scorecard.json` still matches a live
-rerun — so a stale published figure fails the build instead of shipping.
+CI (`.github/workflows/ci.yml`) runs two jobs on every pull request and on
+pushes to `main`: `ruff` (`ruff check .`, notebooks excluded) and `pytest`.
+Both are required checks on `main`, so a pull request cannot merge while
+either fails.
 
 ### The notebooks
 

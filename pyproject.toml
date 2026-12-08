@@ -22,6 +22,9 @@ addopts = "-q"
 [tool.ruff]
 line-length = 110
 target-version = "py310"
+# The notebooks are the narrative walkthrough; src/fta and the scripts are the
+# authority and are what CI lints.
+extend-exclude = ["notebooks"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B"]
