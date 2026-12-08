@@ -1,0 +1,528 @@
+"""The notebook's fairness techniques, rebuilt on the audit's own pipeline.
+
+``notebooks/cleaned_model_pipeline.ipynb`` tries a full toolbox of fairness
+interventions and diagnostics, but on a random 70/30 split of a one-hot matrix
+with leaky aggregates. This module re-implements each technique on the same
+footing as ``scripts/run_audit.py``: the strict identity join, the strictly
+temporal 2015-17 / 2018 split, fold-safe aggregates, the ten-factor matrix and
+the season-deflated target. Every group statistic still goes through
+``fta.fairness`` so it carries a bootstrap interval and a support verdict.
+
+Techniques, by where they act in the pipeline:
+
+* **Pre-processing** - inverse-frequency sample weights over Region x fee band;
+  error-proportional league weights; a Region x fee-band stratified split
+  (shown as a diagnostic: it cannot be the evaluation split for a time series).
+* **In-processing** - standard, weighted, league-weighted and regularised
+  ("conservative") forests; a hierarchical global + per-region residual model.
+* **Post-processing** - a per-region residual balancer.
+* **Diagnostics** - Simpson's-paradox sign-consistency grids; calibration by
+  predicted-fee bin.
+* **Uncertainty** - split-conformal intervals with per-region coverage.
+* **Counterfactual** - a region-aware "shadow model" region swap.
+* **Explainability** - SHAP (overall and by region) and PDP / ICE curves.
+
+``run_all`` returns one JSON-ready dict; ``scripts/run_audit.py`` writes it to
+``results/techniques.json`` and the app's Techniques page only reads it.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.model_selection import cross_val_predict, train_test_split
+
+from fta import config
+from fta.fairness import CONCLUSIVE, build_scorecard, group_residual_table
+
+N_FEE_BANDS = 5
+HIERARCHY_MIN_GROUP = 80  # training rows a region needs for its own residual model
+SIMPSON_MIN_GLOBAL = 12
+SIMPSON_MIN_WITHIN = 6
+PDP_FEATURES = ("Ability_Overall", "Ability_Potential", "Age_Feature", "Contract_Duration")
+ICE_LINES = 40
+REFERENCE_REGION = "W. Europe"
+POSITION_LABELS = {0: "Goalkeeper", 1: "Defender", 2: "Midfielder", 3: "Forward"}
+AGE_BINS = [0, 21, 24, 27, 31, 60]
+AGE_LABELS = ["≤21", "22-24", "25-27", "28-31", "32+"]
+
+
+def _forest(min_samples_leaf: int = 2, n_estimators: int = 300, oob: bool = False) -> RandomForestRegressor:
+    return RandomForestRegressor(
+        n_estimators=n_estimators, max_features="sqrt", min_samples_leaf=min_samples_leaf,
+        random_state=config.RANDOM_SEED, n_jobs=-1, oob_score=oob,
+    )
+
+
+# --------------------------------------------------------------- pre-processing
+def fee_bands(y, n_bands: int = N_FEE_BANDS) -> pd.Series:
+    """Quantile fee bands (0 = cheapest), as in the notebook's ``pd.qcut``."""
+    y = pd.Series(y)
+    return pd.Series(pd.qcut(y, q=n_bands, labels=False, duplicates="drop"), index=y.index).astype(int)
+
+
+def inverse_frequency_weights(regions, y, n_bands: int = N_FEE_BANDS) -> pd.Series:
+    """``w = 1 / (P(region) * P(fee band))``, normalised to mean 1.
+
+    The notebook's pre-processing weights (cell 30). Each region's total weight
+    becomes roughly equal regardless of how many transfers it has, and each fee
+    band likewise, so the forest's split criterion is not dominated by
+    plentiful mid-priced West European moves. The cost: a region with a single
+    training row gets the same total mass as one with hundreds, so its one row
+    receives an enormous weight.
+    """
+    regions = pd.Series(regions).reset_index(drop=True)
+    bands = fee_bands(pd.Series(y).reset_index(drop=True), n_bands)
+    region_freq = regions.map(regions.value_counts(normalize=True))
+    band_freq = bands.map(bands.value_counts(normalize=True))
+    w = 1.0 / (region_freq.to_numpy() * band_freq.to_numpy())
+    return pd.Series(w / w.mean(), index=pd.Series(y).index)
+
+
+def league_error_weights(X, y, leagues, cv: int = 3) -> pd.Series:
+    """Up-weight leagues the model currently gets most wrong (notebook cell 22).
+
+    Cross-validated absolute errors are averaged per selling league and mapped
+    to ``1 + (MAE - min) / (max - min)``, so weights run from 1 (easiest
+    league) to 2 (hardest), then normalised to mean 1.
+    """
+    pred = cross_val_predict(_forest(n_estimators=100), X, y, cv=cv)
+    abs_err = pd.Series(np.abs(pred - np.asarray(y, dtype=float)), index=pd.Series(leagues).index)
+    league_mae = abs_err.groupby(np.asarray(leagues)).mean()
+    lo, hi = league_mae.min(), league_mae.max()
+    factor = 1.0 + (league_mae - lo) / (hi - lo + 1e-8)
+    w = pd.Series(np.asarray(leagues)).map(factor).fillna(1.0).to_numpy()
+    return pd.Series(w / w.mean(), index=pd.Series(y).index)
+
+
+def _shares(series: pd.Series, weights=None) -> dict:
+    if weights is None:
+        return series.value_counts(normalize=True).to_dict()
+    w = pd.Series(np.asarray(weights, dtype=float), index=series.index)
+    total = w.groupby(series).sum()
+    return (total / total.sum()).to_dict()
+
+
+def reweighting_summary(regions_train, weights, regions_test) -> dict:
+    """Region shares before / after weighting, and the weight spread per region."""
+    regions_train = pd.Series(regions_train).reset_index(drop=True)
+    weights = pd.Series(np.asarray(weights, dtype=float))
+    by_region = []
+    for region, w in weights.groupby(regions_train):
+        by_region.append({
+            "region": region,
+            "n_train": int(len(w)),
+            "mean_weight": float(w.mean()),
+            "max_weight": float(w.max()),
+            "weights": [float(v) for v in w],
+        })
+    return {
+        "train_share": _shares(regions_train),
+        "weighted_share": _shares(regions_train, weights),
+        "test_share": _shares(pd.Series(regions_test)),
+        "by_region": sorted(by_region, key=lambda r: -r["n_train"]),
+        "max_weight": float(weights.max()),
+        "min_weight": float(weights.min()),
+        "effective_n": float(weights.sum() ** 2 / (weights ** 2).sum()),
+        "n": int(len(weights)),
+    }
+
+
+def stratified_split_diagnostic(regions, y, seasons, test_size: float = 0.30) -> dict:
+    """What the notebook's Region x fee-band stratified random split does.
+
+    It balances region shares between train and test almost perfectly - and in
+    doing so puts 2018 transfers in training and 2015 transfers in test, so the
+    model is evaluated on seasons it has already seen the future of. Reported
+    next to the temporal split so the trade is visible.
+    """
+    regions = pd.Series(regions).reset_index(drop=True)
+    seasons = pd.Series(seasons).reset_index(drop=True)
+    bands = fee_bands(pd.Series(y).reset_index(drop=True))
+    key = regions.astype(str) + " | " + bands.astype(str)
+    # Cells with fewer than 2 rows cannot be stratified: pool them, and if the
+    # pool itself is a singleton, merge it into the largest cell.
+    counts = key.map(key.value_counts())
+    strat = key.where(counts >= 2, "pooled rare cells")
+    if (strat == "pooled rare cells").sum() == 1:
+        strat = strat.replace("pooled rare cells", strat.value_counts().index[0])
+    n_pooled = int((counts < 2).sum())
+    used = "Region x fee band" + (f" ({n_pooled} rows in singleton cells pooled)" if n_pooled else "")
+    tr, te = train_test_split(np.arange(len(regions)), test_size=test_size,
+                              random_state=config.RANDOM_SEED, stratify=strat)
+    holdout = config.HOLDOUT_SEASON
+
+    def season_mix(idx):
+        return {int(k): float(v) for k, v in seasons.iloc[idx].value_counts(normalize=True).sort_index().items()}
+
+    temporal_tr = np.where(seasons < holdout)[0]
+    temporal_te = np.where(seasons == holdout)[0]
+    return {
+        "stratifier": used,
+        "stratified": {
+            "train_share": _shares(regions.iloc[tr]), "test_share": _shares(regions.iloc[te]),
+            "train_seasons": season_mix(tr), "test_seasons": season_mix(te),
+            "holdout_rows_in_train": int((seasons.iloc[tr] == holdout).sum()),
+        },
+        "temporal": {
+            "train_share": _shares(regions.iloc[temporal_tr]), "test_share": _shares(regions.iloc[temporal_te]),
+            "train_seasons": season_mix(temporal_tr), "test_seasons": season_mix(temporal_te),
+            "holdout_rows_in_train": 0,
+        },
+    }
+
+
+# ---------------------------------------------------------- model evaluation
+def _region_rows(table: pd.DataFrame) -> list[dict]:
+    cols = ["group", "n", "mean_residual", "residual_ci_low", "residual_ci_high",
+            "residual_gap", "MAE", "mae_ratio", "verdict"]
+    return table[cols].to_dict(orient="records")
+
+
+def evaluate(name: str, family: str, description: str, y_true, y_pred, regions) -> dict:
+    card = build_scorecard(name, y_true, y_pred, regions)
+    table = group_residual_table(y_true, y_pred, regions)
+    return {
+        "model": name, "family": family, "description": description,
+        "rmse": card.rmse, "mae": card.mae, "r2": card.r2,
+        "max_gap": card.max_signed_residual_gap, "max_mae_ratio": card.max_mae_ratio,
+        "status": card.status,
+        "global_mean_residual": table.attrs["global_mean_residual"],
+        "regions": _region_rows(table),
+    }
+
+
+def hierarchical_predict(X_train, y_train, regions_train, X_test, regions_test, weights,
+                         min_group: int = HIERARCHY_MIN_GROUP):
+    """Global weighted forest plus a small residual forest per large region.
+
+    The notebook fitted the residual models on the global forest's *in-sample*
+    residuals, which for a forest are close to zero and say little about the
+    held-out error. Out-of-bag residuals are used here instead. Regions below
+    ``min_group`` training rows fall back to the global prediction.
+    """
+    glob = _forest(oob=True, n_estimators=350)
+    glob.fit(X_train, y_train, sample_weight=weights)
+    resid = np.asarray(y_train, dtype=float) - glob.oob_prediction_
+    regions_train = np.asarray(regions_train)
+    regions_test = np.asarray(regions_test)
+    pred = glob.predict(X_test)
+    corrections = {}
+    counts = pd.Series(regions_train).value_counts()
+    for region in counts[counts >= min_group].index:
+        mask = regions_train == region
+        local = _forest(min_samples_leaf=8, n_estimators=120)
+        local.fit(X_train[mask], resid[mask])
+        test_mask = regions_test == region
+        if test_mask.any():
+            delta = local.predict(X_test[test_mask])
+            pred[test_mask] += delta
+            corrections[region] = {"n_train": int(mask.sum()), "mean_correction": float(delta.mean())}
+        else:
+            corrections[region] = {"n_train": int(mask.sum()), "mean_correction": None}
+    return pred, corrections
+
+
+def residual_balancer(oob_pred, y_train, regions_train, test_pred, regions_test):
+    """Post-processing: shift each region's predictions by its mean training residual.
+
+    Uses out-of-bag predictions so the correction reflects held-out error.
+    Note it needs the region *at prediction time*, i.e. it is explicit
+    disparate treatment - fine for an audit experiment, a legal question in
+    deployment.
+    """
+    resid = pd.Series(np.asarray(y_train, dtype=float) - np.asarray(oob_pred, dtype=float))
+    correction = resid.groupby(np.asarray(regions_train)).mean()
+    shift = pd.Series(np.asarray(regions_test)).map(correction).fillna(0.0).to_numpy()
+    return np.asarray(test_pred, dtype=float) + shift, correction
+
+
+# ---------------------------------------------------------------- diagnostics
+def paradox_grid(df: pd.DataFrame, group_col: str, strata_col: str,
+                 min_global: int = SIMPSON_MIN_GLOBAL, min_within: int = SIMPSON_MIN_WITHIN) -> pd.DataFrame:
+    """Sign consistency of a group's residual across strata (notebook cell 40).
+
+    For each group with at least ``min_global`` rows, the share of its strata
+    cells (each with ``min_within`` rows or more) whose mean residual has the
+    same sign as the group's overall mean. Below 0.5 means the overall sign
+    reverses in most strata: a possible Simpson's paradox.
+    """
+    glob = df.groupby(group_col, observed=True)["residual"].agg(["count", "mean"])
+    within = (df.groupby([strata_col, group_col], observed=True)["residual"]
+              .agg(["count", "mean"]).reset_index())
+    within = within[within["count"] >= min_within]
+    rows = []
+    for g, row in glob.iterrows():
+        if row["count"] < min_global:
+            continue
+        cells = within[within[group_col] == g]
+        if cells.empty:
+            continue
+        share = float((np.sign(cells["mean"]) == np.sign(row["mean"])).mean())
+        rows.append({"group_col": group_col, "strata_col": strata_col, "group_value": str(g),
+                     "n_global": int(row["count"]), "global_mean_residual": float(row["mean"]),
+                     "n_strata": int(len(cells)), "same_sign_share": share,
+                     "possible_paradox": share < 0.5})
+    return pd.DataFrame(rows)
+
+
+def _quantile_labels(values, q: int = 5) -> pd.Series:
+    cats = pd.Series(pd.qcut(np.asarray(values, dtype=float), q=q, duplicates="drop"))
+    labels = [f"Q{i + 1} {max(iv.left, 0):.0f}-{iv.right:.0f} M€" for i, iv in enumerate(cats.cat.categories)]
+    return pd.Series(cats.cat.rename_categories(labels).astype(str).to_numpy(),
+                     index=getattr(values, "index", None))
+
+
+def simpson_analysis(frame: pd.DataFrame) -> dict:
+    pairs = [("Region", "Predicted fee"), ("Region", "Actual fee"), ("Region", "League tier"),
+             ("Age", "Predicted fee"), ("Position", "Predicted fee"), ("League tier", "Predicted fee")]
+    grids = [paradox_grid(frame, g, s) for g, s in pairs]
+    detail = pd.concat([g for g in grids if not g.empty], ignore_index=True)
+    rate = detail.groupby(["group_col", "strata_col"])["possible_paradox"].mean().reset_index()
+
+    heat = (frame.groupby(["Region", "Predicted fee"], observed=True)["residual"]
+            .agg(["mean", "count"]).reset_index())
+    return {
+        "pairs": [{"group": g, "strata": s} for g, s in pairs],
+        "flag_rate": rate.to_dict(orient="records"),
+        "detail": detail.to_dict(orient="records"),
+        "heatmap": heat.rename(columns={"Predicted fee": "strata", "mean": "mean_residual",
+                                        "count": "n"}).to_dict(orient="records"),
+        "min_global": SIMPSON_MIN_GLOBAL, "min_within": SIMPSON_MIN_WITHIN,
+    }
+
+
+def calibration_by_bin(y_true, y_pred, regions, q: int = 5) -> list[dict]:
+    """Mean predicted vs mean actual per predicted-fee quintile, overall and per conclusive region."""
+    df = pd.DataFrame({"y": np.asarray(y_true, float), "p": np.asarray(y_pred, float),
+                       "region": np.asarray(regions)})
+    df["bin"] = pd.qcut(df["p"], q=q, labels=False, duplicates="drop")
+    rows = []
+    big = df["region"].value_counts()
+    big = big[big >= config.MIN_SUPPORT].index
+    for label, sub in [("All", df)] + [(r, df[df["region"] == r]) for r in big]:
+        for b, cell in sub.groupby("bin"):
+            rows.append({"group": label, "bin": int(b), "n": int(len(cell)),
+                         "mean_pred": float(cell["p"].mean()), "mean_actual": float(cell["y"].mean())})
+    return rows
+
+
+# ---------------------------------------------------------------- uncertainty
+def conformal_by_region(oob_abs_resid, deflated_test_pred, scale_test, y_test, regions_test,
+                        levels=(0.8, 0.9)) -> dict:
+    """Split-conformal radius from out-of-bag residuals; coverage overall and per region."""
+    n = len(oob_abs_resid)
+    out = {"levels": []}
+    y_test = np.asarray(y_test, float)
+    regions_test = np.asarray(regions_test)
+    for level in levels:
+        q = min(1.0, np.ceil((n + 1) * level) / n)
+        radius = float(np.quantile(oob_abs_resid, q, method="higher"))
+        lo = np.clip(deflated_test_pred - radius, 0, None) * scale_test
+        hi = (deflated_test_pred + radius) * scale_test
+        covered = (y_test >= lo) & (y_test <= hi)
+        per_region = []
+        for region in pd.unique(regions_test):
+            m = regions_test == region
+            per_region.append({"region": region, "n": int(m.sum()), "coverage": float(covered[m].mean()),
+                               "mean_width": float((hi - lo)[m].mean())})
+        out["levels"].append({"level": level, "radius_deflated": radius,
+                              "coverage": float(covered.mean()),
+                              "mean_width": float((hi - lo).mean()),
+                              "by_region": sorted(per_region, key=lambda r: -r["n"])})
+    order = np.argsort(deflated_test_pred)
+    level90 = out["levels"][-1]
+    radius = level90["radius_deflated"]
+    out["ranked"] = {
+        "level": levels[-1],
+        "pred": (deflated_test_pred * scale_test)[order].tolist(),
+        "low": (np.clip(deflated_test_pred - radius, 0, None) * scale_test)[order].tolist(),
+        "high": ((deflated_test_pred + radius) * scale_test)[order].tolist(),
+        "actual": y_test[order].tolist(),
+        "region": regions_test[order].tolist(),
+    }
+    return out
+
+
+# ------------------------------------------------------------- counterfactual
+def shadow_counterfactual(X_train, y_train, regions_train, X_test, regions_test, scale_test,
+                          names_test, reference: str = REFERENCE_REGION) -> dict:
+    """Train a region-aware forest and swap every non-reference player to ``reference``.
+
+    The audited model never sees Region, so swapping it changes nothing by
+    construction. A "shadow" model that *is* allowed to see Region shows how
+    much a model trained on this history would pay for origin alone.
+    """
+    known = sorted(pd.unique(np.asarray(regions_train)))
+
+    def with_regions(X, regions):
+        dummies = pd.get_dummies(pd.Categorical(np.asarray(regions), categories=known), prefix="Region")
+        dummies.index = X.index
+        return pd.concat([X, dummies.astype(float)], axis=1)
+
+    shadow = _forest()
+    shadow.fit(with_regions(X_train, regions_train), y_train)
+    regions_test = np.asarray(regions_test)
+    mask = (regions_test != reference) & np.isin(regions_test, known)
+    X_orig = with_regions(X_test[mask], regions_test[mask])
+    X_swap = with_regions(X_test[mask], np.full(mask.sum(), reference))
+    scale = np.asarray(scale_test)[mask]
+    premium = (shadow.predict(X_swap) - shadow.predict(X_orig)) * scale
+    rows = pd.DataFrame({"name": np.asarray(names_test)[mask], "region": regions_test[mask], "premium": premium})
+    table = group_residual_table(np.zeros(len(rows)), rows["premium"].to_numpy(), rows["region"].to_numpy())
+    region_importance = {
+        c.replace("Region_", ""): float(v)
+        for c, v in zip(with_regions(X_train.iloc[:1], [known[0]]).columns, shadow.feature_importances_)
+        if c.startswith("Region_")
+    }
+    return {
+        "reference": reference,
+        "players": rows.to_dict(orient="records"),
+        "by_region": [{"region": r["group"], "n": r["n"], "mean_premium": r["mean_residual"],
+                       "ci_low": r["residual_ci_low"], "ci_high": r["residual_ci_high"],
+                       "verdict": r["verdict"]} for r in table.to_dict(orient="records")],
+        "mean_premium": float(premium.mean()) if len(premium) else None,
+        "region_feature_importance": region_importance,
+    }
+
+
+# ------------------------------------------------------------- explainability
+def shap_summary(model, X_test, scale_test, regions_test) -> dict:
+    import shap
+
+    explainer = shap.TreeExplainer(model)
+    values = np.asarray(explainer.shap_values(X_test)) * np.asarray(scale_test)[:, None]
+    feats = list(X_test.columns)
+    ranks = X_test.rank(pct=True).to_numpy()
+    mean_abs = np.abs(values).mean(axis=0)
+    order = list(np.argsort(-mean_abs))
+    regions_test = np.asarray(regions_test)
+    by_region = []
+    for region in pd.unique(regions_test):
+        m = regions_test == region
+        if m.sum() < config.MIN_REPORTABLE:
+            continue
+        by_region.append({"region": region, "n": int(m.sum()),
+                          "mean_shap": {f: float(values[m, j].mean()) for j, f in enumerate(feats)}})
+    return {
+        "features": [feats[j] for j in order],
+        "mean_abs": [float(mean_abs[j]) for j in order],
+        "beeswarm": [{"feature": feats[j], "shap": values[:, j].round(4).tolist(),
+                      "value_rank": ranks[:, j].round(3).tolist()} for j in order],
+        "by_region": sorted(by_region, key=lambda r: -r["n"]),
+    }
+
+
+def pdp_ice(model, X_test, scale: float, features=PDP_FEATURES, n_lines: int = ICE_LINES) -> list[dict]:
+    """Partial dependence (average) and ICE (per-transfer) curves, in M€."""
+    from sklearn.inspection import partial_dependence
+
+    rng = np.random.default_rng(config.RANDOM_SEED)
+    pick = rng.choice(len(X_test), size=min(n_lines, len(X_test)), replace=False)
+    out = []
+    for feat in features:
+        res = partial_dependence(model, X_test, [feat], kind="both", grid_resolution=20)
+        grid = np.asarray(res["grid_values"][0])
+        out.append({"feature": feat, "grid": grid.tolist(),
+                    "average": (np.asarray(res["average"][0]) * scale).tolist(),
+                    "ice": (np.asarray(res["individual"][0])[pick] * scale).round(3).tolist()})
+    return out
+
+
+# -------------------------------------------------------------------- driver
+def _analysis_frame(featured, idx, y, pred, regions) -> pd.DataFrame:
+    sub = featured.loc[idx]
+    frame = pd.DataFrame({"Region": np.asarray(regions), "residual": np.asarray(pred) - np.asarray(y),
+                          "y": np.asarray(y), "pred": np.asarray(pred)}, index=idx)
+    frame["Predicted fee"] = _quantile_labels(frame["pred"]).to_numpy()
+    frame["Actual fee"] = _quantile_labels(frame["y"]).to_numpy()
+    frame["Age"] = pd.cut(sub["Age_Feature"], bins=AGE_BINS, labels=AGE_LABELS, include_lowest=True).astype(str)
+    frame["Position"] = sub["Position_Feature"].map(POSITION_LABELS).fillna("Other")
+    tier = pd.qcut(sub["league_median_fee_to"].rank(method="first"), q=3,
+                   labels=["Low-fee leagues", "Mid-fee leagues", "High-fee leagues"])
+    frame["League tier"] = tier.astype(str)
+    return frame
+
+
+def run_all(featured: pd.DataFrame, X: pd.DataFrame, split, agg) -> dict:
+    """Every technique, on the audit's pipeline. Returns a JSON-ready payload."""
+    tr, te = split.train_idx, split.test_idx
+    y_raw = featured["Transfer_fee_in_mln"].astype(float)
+    seasons = featured["Season_transferred"]
+    regions = featured["Region"]
+    X_tr, X_te = X.loc[tr], X.loc[te]
+    y_tr_def = agg.deflate(y_raw.loc[tr], seasons.loc[tr])
+    y_te = y_raw.loc[te].to_numpy()
+    reg_tr, reg_te = regions.loc[tr].to_numpy(), regions.loc[te].to_numpy()
+    scale_te = agg.reflate(np.ones(len(te)), seasons.loc[te]).to_numpy()
+
+    def reflate(pred):
+        return np.asarray(pred) * scale_te
+
+    # ---- pre-processing
+    w_freq = inverse_frequency_weights(reg_tr, y_tr_def.to_numpy())
+    w_league = league_error_weights(X_tr, y_tr_def, featured.loc[tr, "League_from"].astype(str).to_numpy())
+
+    # ---- models
+    primary = _forest(oob=True)
+    primary.fit(X_tr, y_tr_def)
+    primary_pred = reflate(primary.predict(X_te))
+
+    variants = []
+
+    def add(name, family, desc, pred):
+        variants.append(evaluate(name, family, desc, y_te, pred, reg_te))
+
+    add("rf_season_deflated", "Primary", "The audited model: 300 trees, min_samples_leaf=2, no weights.",
+        primary_pred)
+    std = _forest(min_samples_leaf=1).fit(X_tr, y_tr_def)
+    add("rf_standard", "In-processing", "Unregularised forest, min_samples_leaf=1, no weights.",
+        reflate(std.predict(X_te)))
+    wtd = _forest(min_samples_leaf=1).fit(X_tr, y_tr_def, sample_weight=w_freq.to_numpy())
+    add("rf_weighted", "Pre-processing", "Inverse-frequency weights over Region x fee band.",
+        reflate(wtd.predict(X_te)))
+    lw = _forest(min_samples_leaf=2).fit(X_tr, y_tr_def, sample_weight=w_league.to_numpy())
+    add("rf_league_error_weighted", "Pre-processing",
+        "Weights 1-2 by each selling league's cross-validated error.", reflate(lw.predict(X_te)))
+    cons = _forest(min_samples_leaf=5).fit(X_tr, y_tr_def)
+    add("rf_conservative", "In-processing", "Regularised forest, min_samples_leaf=5.",
+        reflate(cons.predict(X_te)))
+    hier_pred, hier_corr = hierarchical_predict(X_tr, y_tr_def.to_numpy(), reg_tr, X_te, reg_te,
+                                                w_freq.to_numpy())
+    add("hierarchical", "In-processing",
+        f"Weighted global forest + residual forest per region with n ≥ {HIERARCHY_MIN_GROUP}.",
+        reflate(hier_pred))
+    bal_pred, bal_corr = residual_balancer(primary.oob_prediction_, y_tr_def, reg_tr,
+                                           primary.predict(X_te), reg_te)
+    add("residual_balancer", "Post-processing",
+        "Primary model, shifted by each region's mean out-of-bag training residual.", reflate(bal_pred))
+
+    # ---- diagnostics on the primary model
+    frame = _analysis_frame(featured, te, y_te, primary_pred, reg_te)
+    oob_abs = np.abs(primary.oob_prediction_ - y_tr_def.to_numpy())
+
+    holdout_scale = float(np.median(scale_te))
+    return {
+        "pipeline": {
+            "train_seasons": list(config.TRAIN_SEASONS), "holdout_season": config.HOLDOUT_SEASON,
+            "n_train": int(len(tr)), "n_test": int(len(te)), "target": "season-deflated fee",
+            "features": list(X.columns), "holdout_scale_meur": holdout_scale,
+        },
+        "reweighting": {
+            "inverse_frequency": reweighting_summary(reg_tr, w_freq, reg_te),
+            "league_error": reweighting_summary(reg_tr, w_league, reg_te),
+        },
+        "stratified_split": stratified_split_diagnostic(regions, y_raw, seasons),
+        "models": variants,
+        "hierarchical_corrections": hier_corr,
+        "balancer_corrections": {k: float(v) * holdout_scale for k, v in bal_corr.items()},
+        "simpson": simpson_analysis(frame),
+        "calibration": calibration_by_bin(y_te, primary_pred, reg_te),
+        "conformal": conformal_by_region(oob_abs, primary.predict(X_te), scale_te, y_te, reg_te),
+        "shadow": shadow_counterfactual(X_tr, y_tr_def, reg_tr, X_te, reg_te, scale_te,
+                                        featured.loc[te, "Name"].to_numpy()),
+        "shap": shap_summary(primary, X_te, scale_te, reg_te),
+        "pdp_ice": pdp_ice(primary, X_te, holdout_scale),
+        "conclusive_label": CONCLUSIVE,
+    }

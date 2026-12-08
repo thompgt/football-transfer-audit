@@ -1,0 +1,77 @@
+"""Known-answer tests for the rebuilt notebook techniques."""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from fta.techniques import (
+    fee_bands,
+    inverse_frequency_weights,
+    paradox_grid,
+    residual_balancer,
+    reweighting_summary,
+    stratified_split_diagnostic,
+)
+
+
+def test_inverse_frequency_weights_equalise_region_mass():
+    regions = np.array(["A"] * 80 + ["B"] * 20)
+    y = np.tile(np.arange(1, 11, dtype=float), 10)
+    w = inverse_frequency_weights(regions, y)
+    assert w.mean() == pytest.approx(1.0)
+    mass = pd.Series(w.to_numpy()).groupby(regions).sum()
+    assert mass["A"] == pytest.approx(mass["B"], rel=0.05)
+    # The minority row carries ~4x the weight of a majority row.
+    assert w[regions == "B"].mean() / w[regions == "A"].mean() == pytest.approx(4.0, rel=0.05)
+
+
+def test_reweighting_summary_reports_effective_n():
+    regions = np.array(["A"] * 9 + ["B"])
+    w = np.array([1.0] * 9 + [9.0])
+    out = reweighting_summary(regions, w, regions)
+    assert out["weighted_share"]["A"] == pytest.approx(0.5)
+    assert out["effective_n"] == pytest.approx(18 ** 2 / (9 + 81))
+
+
+def test_fee_bands_are_quantiles():
+    bands = fee_bands(np.arange(100, dtype=float))
+    assert sorted(bands.unique()) == [0, 1, 2, 3, 4]
+    assert (bands.value_counts() == 20).all()
+
+
+def test_paradox_grid_flags_sign_reversal():
+    # Group G is negative overall, driven by one stratum, while the majority
+    # of its strata are positive: the overall sign misdescribes most of G.
+    df = pd.DataFrame({
+        "g": ["G"] * 15 + ["H"] * 15,
+        "s": (["s1"] * 5 + ["s2"] * 5 + ["s3"] * 5) * 2,
+        "residual": [-10.0] * 5 + [1.0] * 10 + [2.0] * 15,
+    })
+    out = paradox_grid(df, "g", "s", min_global=10, min_within=5).set_index("group_value")
+    assert out.loc["G", "global_mean_residual"] < 0
+    assert out.loc["G", "possible_paradox"]
+    assert not out.loc["H", "possible_paradox"]
+
+
+def test_residual_balancer_removes_training_offset():
+    regions = np.array(["A"] * 5 + ["B"] * 5)
+    y = np.array([10.0] * 5 + [20.0] * 5)
+    oob = np.array([8.0] * 5 + [23.0] * 5)  # A under-predicted by 2, B over by 3
+    shifted, corr = residual_balancer(oob, y, regions, np.array([8.0, 23.0]), np.array(["A", "B"]))
+    assert corr["A"] == pytest.approx(2.0)
+    assert corr["B"] == pytest.approx(-3.0)
+    assert shifted.tolist() == pytest.approx([10.0, 20.0])
+
+
+def test_stratified_split_mixes_holdout_season_into_training():
+    rng = np.random.default_rng(0)
+    n = 400
+    seasons = pd.Series(rng.choice([2015, 2016, 2017, 2018], size=n))
+    regions = pd.Series(rng.choice(["A", "B", "C"], size=n))
+    y = pd.Series(rng.lognormal(2, 1, size=n))
+    out = stratified_split_diagnostic(regions, y, seasons)
+    assert out["temporal"]["holdout_rows_in_train"] == 0
+    assert out["stratified"]["holdout_rows_in_train"] > 0
+    assert set(out["temporal"]["test_seasons"]) == {2018}
