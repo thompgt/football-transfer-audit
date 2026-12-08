@@ -86,6 +86,11 @@ STAGE_COLORS = {"Pre-processing": "blue", "In-processing": "pitch", "Post-proces
                 "Diagnostics": "orange", "Uncertainty": "cyan", "Counterfactual": "red",
                 "Explainability": "yellow"}
 
+# Label placement on the frontier scatter, chosen so neighbouring points do not collide.
+LABEL_POS = {"rf_season_deflated": "top right", "rf_standard": "bottom center", "rf_weighted": "top left",
+             "rf_league_error_weighted": "bottom right", "rf_conservative": "top left",
+             "hierarchical": "middle right", "residual_balancer": "middle right"}
+
 MODEL_NAMES = {
     "rf_season_deflated": "Primary (audited)",
     "rf_standard": "Standard RF",
@@ -228,7 +233,8 @@ def _frontier(tech: dict, scheme: str):
         fig.add_trace(go.Scatter(
             x=[m["rmse"] for m in sub], y=[m["max_gap"] for m in sub], mode="markers+text",
             name=fam, text=[MODEL_NAMES.get(m["model"], m["model"]) for m in sub],
-            textposition="top center", textfont={"size": 12, "color": t["text_secondary"]},
+            textposition=[LABEL_POS.get(m["model"], "top center") for m in sub],
+            textfont={"size": 12, "color": t["text_secondary"]},
             marker={"size": 18, "color": _family_color(t, fam), "line": {"color": t["surface"], "width": 2},
                     "symbol": "star" if fam == "Primary" else "circle"},
             customdata=[[m["mae"], m["r2"], m["max_mae_ratio"], m["status"]] for m in sub],
@@ -237,7 +243,10 @@ def _frontier(tech: dict, scheme: str):
                           "<br>%{customdata[3]}<extra></extra>",
         ))
     style_figure(fig, scheme, height=430)
-    fig.update_xaxes(title_text="RMSE on the 2018 holdout, M€ (lower = more accurate) →")
+    xs = [m["rmse"] for m in models]
+    pad = (max(xs) - min(xs)) * 0.18
+    fig.update_xaxes(title_text="RMSE on the 2018 holdout, M€ (lower = more accurate) →",
+                     range=[min(xs) - pad, max(xs) + pad])
     fig.update_yaxes(title_text="Largest regional gap, M€ (lower = fairer)", rangemode="tozero")
 
     # Per-region dot plot, conclusive regions plus the two notable small ones.
@@ -256,10 +265,11 @@ def _frontier(tech: dict, scheme: str):
             hovertemplate="%{y}: %{x:+.2f} M€<extra>" + MODEL_NAMES.get(m["model"], m["model"]) + "</extra>",
         ))
     dots.add_vline(x=0, line_color=t["axis"])
-    style_figure(dots, scheme, height=120 + 60 * len(regions))
+    style_figure(dots, scheme, height=260 + 60 * len(regions))
     dots.update_xaxes(title_text="Mean signed error, M€ (positive = overvalues)")
     dots.update_yaxes(showgrid=False)
-    dots.update_layout(legend={"font": {"size": 11}})
+    dots.update_layout(legend={"font": {"size": 11}, "orientation": "h", "y": -0.25, "yanchor": "top"},
+                       margin={"b": 140})
 
     rows = [[MODEL_NAMES.get(m["model"], m["model"]), m["family"], f"{m['rmse']:.2f}", f"{m['mae']:.2f}",
              f"{m['r2']:.2f}", fmt_meur(m["max_gap"], digits=3), f"{m['max_mae_ratio']:.2f}×",
@@ -293,7 +303,7 @@ def _frontier_note(models: list[dict]):
         text += ("No variant produces a FAIL: the primary model has no supported disparity to fix, and no "
                  "intervention creates one whose interval excludes the global mean. ")
     if worse:
-        text += (f"{len(worse)} of the interventions make the primary's gap larger, worst of all "
+        text += (f"{len(worse)} of the interventions make the primary's gap larger, the worst being "
                  f"{MODEL_NAMES.get(worst['model'], worst['model'])} ({fmt_meur(worst['max_gap'], digits=3)}, "
                  f"{worst['status']}).")
     return callout("Reading the frontier", text, "info" if "FAIL" not in statuses else "bad")
@@ -580,7 +590,7 @@ def _simpson(tech: dict, scheme: str):
             stat_tile("Group × strata checks", str(len(detail))),
             stat_tile("Possible paradoxes", str(flags), "same-sign share below 50%"),
             stat_tile("Lowest agreement", fmt_pct(min(d["same_sign_share"] for d in detail), 0),
-                      "still a majority of strata"),
+                      "a check flags only below 50%"),
         ], cols={"base": 1, "sm": 3}, spacing="md"),
         _two(section("Region × predicted-fee quintile", "Mean signed error per cell; blank cells have n < 6.",
                      _graph(hm)),
@@ -650,10 +660,9 @@ def _calibration(tech: dict, scheme: str):
                  "calibrated ⇔ points on the diagonal;  group-fair calibration ⇔ groups' curves coincide",
             where="fta.techniques.calibration_by_bin · notebook metrics plan",
         ),
-        _two(section("Reliability curves", "Log scales; marker size grows with the cell's n.", _graph(fig)),
-             section("Over-prediction per quintile, M€", "Predicted minus actual, Q1 (cheap) → Q5 (expensive).",
-                     data_table(["Group", "Q1", "Q2", "Q3", "Q4", "Q5"], gap_rows, numeric_cols={1, 2, 3, 4, 5})),
-             (8, 4)),
+        section("Reliability curves", "Log scales; marker size grows with the cell's n.", _graph(fig)),
+        section("Over-prediction per quintile, M€", "Predicted minus actual, Q1 (cheap) → Q5 (expensive).",
+                data_table(["Group", "Q1", "Q2", "Q3", "Q4", "Q5"], gap_rows, numeric_cols={1, 2, 3, 4, 5})),
         _calibration_note(cal, groups),
     ], gap="lg")
 
@@ -700,7 +709,8 @@ def _conformal(tech: dict, scheme: str):
                                                 "<extra></extra>"))
     style_figure(band, scheme, height=420)
     band.update_xaxes(title_text="Holdout transfers, sorted by predicted fee")
-    band.update_yaxes(title_text="Fee, M€", type="log")
+    # Linear axis: the lower bound is clipped at 0 M€ for most transfers, which a log axis cannot show.
+    band.update_yaxes(title_text="Fee, M€", rangemode="tozero")
 
     cov = go.Figure()
     for lv, color in zip(conf["levels"], (t["series3"], t["primary"])):
