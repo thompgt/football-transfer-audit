@@ -63,7 +63,8 @@ interval contains that global mean. Read plainly:
 
 - **There is no supported regional disparity in this model at this sample
   size.** The largest gap between an adequately-powered group and the global
-  mean is **0.15 M EUR**, against a declared threshold of 1.0 M EUR. The audit
+  mean is **0.22 M EUR** (W. Europe, below the global mean), against a declared
+  threshold of 1.0 M EUR. The audit
   verdict is **PASS**, not FAIL.
 - E. Europe's +3.6 M EUR looks dramatic and is the kind of number the previous
   version of this README would have led with. It rests on **19 transfers**, its
@@ -115,8 +116,11 @@ claim made on the survivors is conditional on that.** Full table in
 **3. The one feature that does carry the (small) regional gap is the passport
 flag.** A permutation test over the ten factors -- shuffle one feature,
 remeasure the max regional residual gap -- finds `Passport_Premium` is the
-*only* feature whose removal shrinks the gap (by 0.039 M EUR of 0.151 M EUR,
-about 26%). Every other feature's permutation makes the gap larger. This is the
+feature whose removal shrinks the gap most (by 0.039 M EUR of 0.151 M EUR,
+about 26%). `Age_Feature` shrinks it marginally (0.007 M EUR); every other
+feature's permutation makes the gap larger. (The test runs on the raw-fee
+comparison model, whose baseline gap is 0.151 M EUR; the primary
+season-deflated model's gap is 0.215 M EUR.) This is the
 opposite of the inference the previous README drew from SHAP rankings. See
 `results/proxy_leakage.csv`.
 
@@ -129,8 +133,8 @@ The previous version of this repository published these numbers:
 | South America mean residual | -1.30 M EUR (n=20) | hardcoded dict in `viz.py:12` | **+1.27 M EUR** (n=45), CI [-1.33, +3.68] |
 | "Other" region mean residual | +2.51 M EUR (n=14) | same dict | bucket dissolved -- it was mostly failed nationality joins |
 | Africa mean residual | -0.25 M EUR (n=11) | same dict | +0.36 M EUR (n=23), inconclusive |
-| Max signed residual gap | 3.80 M EUR | literal, `# From previous results` | **0.15 M EUR** |
-| Max MAE ratio | 3.46 | literal | **1.05** |
+| Max signed residual gap | 3.80 M EUR | literal, `# From previous results` | **0.22 M EUR** (season-deflated), 0.15 (raw) |
+| Max MAE ratio | 3.46 | literal | **1.03** (season-deflated), 1.05 (raw) |
 | Mitigated model RMSE | 10.99 | literal | **8.72** (season-deflated), 8.50 (raw) |
 | Verdict | FAIL / "Conditional Deployment" | driven by the literals above | **PASS** |
 
@@ -163,7 +167,7 @@ Five changes account for the move, in rough order of impact:
 **One caveat stated plainly:** the recomputed model is the ten-factor Random
 Forest on a strict join and a temporal split. It is not bit-identical to the
 notebook's `rf_weighted` on a one-hot matrix and a random split. The claim here
-is not "the old model's numbers were 0.15 rather than 3.80" -- it is that the
+is not "the old model's numbers were 0.22 rather than 3.80" -- it is that the
 old numbers were never computed from any model at all, and that a correctly
 constructed version of the same audit does not reproduce the disparity.
 
@@ -190,7 +194,7 @@ constructed version of the same audit does not reproduce the disparity.
 | `LinearRegression` baseline | Reference point for predictive performance and error shape. |
 | Baseline Random Forest | The system actually under audit, trained without the engineered FIFA features. |
 | `rf_standard` | Random Forest on the fairness-audit feature matrix, no reweighting (`n_estimators=300`, `max_features='sqrt'`, `min_samples_leaf=1`). |
-| `rf_weighted` | Same forest trained with inverse-frequency sample weights over Region × fee band — the best fairness-performance variant, and the one behind the headline chart and the conformal intervals. |
+| `rf_weighted` | Same forest trained with inverse-frequency sample weights over Region × fee band — the notebook's best fairness-performance variant on its random split; on the temporal holdout it does not beat the primary model (see the Techniques page). |
 | `rf_conservative` | Regularized variant (`min_samples_leaf=5`) trading a little accuracy for smaller regional gaps. |
 | Hierarchical model | Global weighted forest plus lightweight per-Region residual-correction models, with fallback to global-only predictions for thin regions. |
 | 10-factor Random Forest | The standalone script's model (`n_estimators=100`, 80/20 split, `random_state=42`) used for the SHAP/LIME explainability story with market value deliberately excluded. |
@@ -233,8 +237,9 @@ flowchart TD
 | Path | Contents |
 |---|---|
 | `predict_10_factors.py` | Loads transfers + FIFA ratings, engineers the 10 audit factors, trains the Random Forest, and generates the SHAP/LIME plots in `plots/`. |
-| `app/` | Interactive audit explorer (Dash + Mantine): scorecard, regional disparity, join bias, proxy leakage, per-transfer predictions with intervals and SHAP/LIME, nationality counterfactuals, and a model card. See [Interactive explorer](#interactive-explorer). |
+| `app/` | Interactive audit explorer (Dash + Mantine): scorecard, regional disparity, join bias, proxy leakage, per-transfer predictions with intervals and SHAP/LIME, nationality counterfactuals, a visual playbook of every fairness technique, and a model card. Matchday theme with original SVG artwork in `app/assets/img`. See [Interactive explorer](#interactive-explorer). |
 | `src/fta/explorer.py` | The explorer's model layer: reproduces the audit's primary model and adds conformal intervals, SHAP in M€ and counterfactuals. |
+| `src/fta/techniques.py` | The notebook's fairness techniques (reweighting, stratified split, forest variants, hierarchical model, residual balancer, Simpson grids, calibration, conformal coverage, shadow model, SHAP, PDP/ICE) rebuilt on the audit pipeline; written to `results/techniques.json`. |
 | `viz.py` | Generates the headline `fairness_audit.png` chart from the region-level residuals computed in the notebook audit. |
 | `notebooks/cleaned_model_pipeline.ipynb` | The canonical, fully documented audit pipeline (cleaning → feature engineering → fairness-aware modeling → Simpson's paradox diagnostics → explainability). See `docs/cleaned_model_pipeline_workflow.md` for a plain-English walkthrough of every stage. |
 | `notebooks/eda_transfers_ratings.ipynb`, `notebooks/adjusted_original_notebook.ipynb` | Exploratory analysis and the earlier/original pipeline the audit started from. |
@@ -277,12 +282,28 @@ The audit evaluates several model variants to identify the "sweet spot" between 
 
 *RMSE, MAE-gap-by-region, and the resulting fairness-vs-accuracy tradeoff for each candidate model — `rf_weighted` sits closest to the ideal bottom-left corner.*
 
+> **Corrected.** That figure comes from the notebook's random 70/30 split.
+> `src/fta/techniques.py` re-runs every variant on the audit's pipeline (strict
+> join, 2015-17 / 2018 temporal split, deflated target) and the ranking does
+> not survive: on the 2018 holdout the largest regional gap is 0.215 M EUR for
+> the primary model, 0.225 for `rf_weighted`, 0.302 for `rf_conservative`,
+> 0.683 for the hierarchical model and 1.005 (UNDETERMINED) for the residual
+> balancer. Only the unregularised forest (0.100) is lower, and every variant
+> passes. Reweighting also costs data: inverse-frequency weights reach 17x and
+> cut the effective sample size from 612 to about 117. See the **Techniques**
+> page of the explorer and `results/techniques.json`.
+
 #### 2. Simpson's Paradox Diagnostics
 A critical part of the audit is detecting Simpson's Paradox—where global trends are reversed in subgroups. The heatmap below identifies specific strata (like predicted fee buckets) where bias patterns may be hidden or misleading, ensuring a deeper level of granular fairness.
 
 ![Simpson's Paradox](./docs/assets/simpsons_paradox.png)
 
 *Share of grouping/strata combinations where a region's bias sign flips once you condition on a second factor (league tier, age, position) — a high rate (e.g. "Region", 0.67) means headline fairness numbers can mask reversed patterns underneath.*
+
+> **Corrected.** Recomputed on the 2018 holdout, none of the 23 group x strata
+> checks flags a reversal (flag rate 0 everywhere): every region's sign holds in
+> at least half of its strata. About half of the region x quintile cells hold
+> fewer than six transfers, so the check has little power either way.
 
 #### 3. Model Explainability (SHAP)
 
@@ -323,9 +344,10 @@ the opposite direction at high values. The nationality-linked flags
 >
 > The test the claim actually needs is a permutation test on the audited
 > quantity. Shuffling each feature and remeasuring the max regional residual gap
-> gives the opposite result: `Passport_Premium` is the **only** feature whose
-> permutation *shrinks* the gap (by 0.039 M EUR of 0.151 M EUR, about 26%).
-> Every other feature's permutation widens it. The explicit nationality flag is
+> gives the opposite result: `Passport_Premium` is the feature whose
+> permutation *shrinks* the gap most (by 0.039 M EUR of 0.151 M EUR on the
+> raw-fee comparison model, about 26%). Only `Age_Feature` also shrinks it, and
+> marginally; every other feature's permutation widens it. The explicit nationality flag is
 > the largest single carrier of what regional gap there is, despite ranking low
 > on SHAP. Full table: `results/proxy_leakage.csv`, generated by
 > `scripts/run_audit.py`.
@@ -448,6 +470,7 @@ per-region residuals with bootstrap intervals, and writes:
 | `results/attrition.csv` | Join match rate by selling league, buying league and season. |
 | `results/ambiguity.csv` | Surname-collision rate and namesake ability spread by region. |
 | `results/proxy_leakage.csv` | Permutation test: how much of the regional gap each feature carries. |
+| `results/techniques.json` | Every notebook fairness technique re-run on the audit pipeline. Consumed by the explorer's Techniques page. |
 | `results/run_metadata.json` | Row counts, seeds, package versions for the run. |
 
 `predict_10_factors.py` trains on the season-deflated fee by default; pass
@@ -486,6 +509,7 @@ under a second, and the cache is rebuilt automatically when the data or
 | Proxy leakage | How much of the regional gap each feature carries when shuffled. |
 | Explore a prediction | Any matched transfer: predicted fee with an 80% conformal interval against the actual fee, plus SHAP, LIME and the raw inputs. Training-set transfers are flagged as in-sample. |
 | Counterfactual | The same transfer with only nationality changed, and the top-10-nation flag's effect across the 2018 holdout. |
+| Techniques | The full fairness playbook: 16 techniques by pipeline stage, and tabs for the fairness-performance frontier, reweighting, split design, hierarchical model and balancer, Simpson's paradox, calibration, conformal coverage, shadow model and SHAP/PDP/ICE, each with its formula and charts. |
 | Model card | Intended use, non-use, limitations, data terms and provenance. |
 
 The UI transcribes no numbers. Audit figures come from `results/`, and
@@ -511,7 +535,7 @@ See `docker/README.md` for details.
 ### Tests
 
 ```bash
-pytest                                # 36 known-answer tests
+pytest                                # 42 known-answer tests
 python -m pytest tests/test_matching.py -v   # the join-bias tests specifically
 ```
 

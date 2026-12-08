@@ -1,7 +1,11 @@
 """Colour tokens, the Mantine theme and Plotly styling, for light and dark mode.
 
-Colours follow a validated categorical/diverging/status palette. Dark mode
-uses its own steps chosen for the dark surface, not an automatic inversion.
+The look is a football pitch: mown-stripe greens for the frame, white
+"crossbar" accents, and condensed display type. Chart colours stay a
+validated categorical/diverging pair so the data still reads first: pitch
+green for the main series and "raises the fee", a red-card red for "lowers the
+fee", and a golden-boot amber for reference marks such as the actual fee.
+Dark mode is a floodlit night match with its own steps, not an inversion.
 Roles, not raw hex, are used everywhere else in the app.
 """
 
@@ -12,45 +16,57 @@ import plotly.graph_objects as go
 TOKENS = {
     "light": {
         "surface": "#ffffff",
-        "text": "#191919",
-        "text_secondary": "#666666",
-        "grid": "#e6e6e6",
-        "axis": "#bdbdbd",
-        "primary": "#257de0",   # conclusive / series 1 / "raises the fee"
-        "negative": "#ec4647",  # "lowers the fee" (diverging pair with primary)
-        "muted": "#a3a3a3",     # inconclusive groups
-        "accent": "#f47230",    # series 2: actual fee, reference marks
-        "band": "rgba(37,125,224,0.10)",
+        "text": "#10231a",
+        "text_secondary": "#5b6b62",
+        "grid": "#e3ebe5",
+        "axis": "#b7c6bc",
+        "primary": "#178a3e",   # conclusive / series 1 / "raises the fee"
+        "negative": "#d7263d",  # "lowers the fee" (diverging pair with primary)
+        "muted": "#a3ada6",     # inconclusive groups
+        "accent": "#d98a00",    # series 2: actual fee, reference marks
+        "series3": "#2f6fb5",   # a third categorical series (kit blue)
+        "series4": "#7a4bb3",
+        "band": "rgba(23,138,62,0.10)",
     },
     "dark": {
-        "surface": "#1f1f1f",
-        "text": "#efefef",
-        "text_secondary": "#9c9c9c",
-        "grid": "#333333",
-        "axis": "#555555",
-        "primary": "#338ced",
-        "negative": "#eb6263",
-        "muted": "#6b6b6b",
-        "accent": "#e76624",
-        "band": "rgba(51,140,237,0.14)",
+        "surface": "#12241a",
+        "text": "#eef5f0",
+        "text_secondary": "#9db3a5",
+        "grid": "#223a2b",
+        "axis": "#3d5a48",
+        "primary": "#3ccf6e",
+        "negative": "#ff5a6e",
+        "muted": "#5f7468",
+        "accent": "#f5b301",
+        "series3": "#6aa9f0",
+        "series4": "#b48cf0",
+        "band": "rgba(60,207,110,0.14)",
     },
 }
 
 # Status colours are reserved for verdicts and always ship with an icon + label.
 STATUS = {"good": "#0aac23", "warning": "#fbb315", "critical": "#dc3c3d"}
 
-FONT_STACK = (
-    "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif"
-)
+FONT_STACK = "'Barlow', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif"
+DISPLAY_STACK = "'Bebas Neue', 'Oswald', Impact, 'Arial Narrow', sans-serif"
+NUMBER_STACK = "'Barlow Condensed', 'Arial Narrow', 'Segoe UI', sans-serif"
+
+# Ten shades from chalk-line pale to deep floodlit green.
+PITCH = ["#e9f8ee", "#cfeedb", "#a3deb9", "#72cc93", "#4bbd74", "#31b261",
+         "#22a855", "#178a3e", "#0f7434", "#065c28"]
 
 MANTINE_THEME = {
-    "primaryColor": "blue",
+    "primaryColor": "pitch",
+    "primaryShade": {"light": 7, "dark": 5},
+    "colors": {"pitch": PITCH},
     "fontFamily": FONT_STACK,
-    "headings": {"fontFamily": FONT_STACK, "fontWeight": "650"},
+    "fontFamilyMonospace": "'JetBrains Mono', Consolas, monospace",
+    "headings": {"fontFamily": DISPLAY_STACK, "fontWeight": "400"},
     "defaultRadius": "md",
     "components": {
         "Card": {"defaultProps": {"withBorder": True, "radius": "lg", "padding": "lg"}},
         "Paper": {"defaultProps": {"radius": "lg"}},
+        "Badge": {"defaultProps": {"radius": "sm"}},
     },
 }
 

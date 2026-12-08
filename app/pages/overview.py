@@ -13,7 +13,7 @@ from app.components import (
     data_table,
     fmt_meur,
     fmt_pct,
-    page_header,
+    pitch_hero,
     section,
     stat_tile,
     verdict_badge,
@@ -162,9 +162,10 @@ def layout(**_):
 
     return dmc.Stack(
         [
-            page_header("Audit scorecard",
-                        "Does the transfer-fee model make the same size of error for every origin region?",
-                        "tabler:clipboard-check"),
+            pitch_hero("Full-time · audit scorecard",
+                       "Same error for every player?",
+                       "Does the transfer-fee model make the same size of error for every origin region? "
+                       f"Judged on {meta['n_test']} transfers from the {cfg['holdout_season']} window it never saw."),
             hero,
             tiles,
             reading,

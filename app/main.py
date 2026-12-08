@@ -7,7 +7,7 @@ import threading
 
 import dash
 import dash_mantine_components as dmc
-from dash import Input, Output, State, clientside_callback, dcc
+from dash import Input, Output, State, clientside_callback, dcc, html
 
 from app import REPO_ROOT
 from app.components import icon
@@ -26,7 +26,7 @@ app = dash.Dash(
 )
 server = app.server  # for gunicorn / waitress: ``app.main:server``
 
-NAV_SECTIONS = ["Audit", "Model", "About"]
+NAV_SECTIONS = ["Audit", "Model", "Methods", "About"]
 
 
 def _nav() -> list:
@@ -47,7 +47,7 @@ def _nav() -> list:
             if p.get("section") == section_name
         ]
         if links:
-            children.append(dmc.Text(section_name, size="xs", fw=700, c="dimmed", tt="uppercase",
+            children.append(dmc.Text(section_name, className="nav-section", tt="uppercase",
                                      mt="md", mb=4, px="sm"))
             children.extend(links)
     return children
@@ -59,13 +59,12 @@ header = dmc.AppShellHeader(
             dmc.Group(
                 [
                     dmc.Burger(id="burger", size="sm", hiddenFrom="sm", opened=False),
-                    dmc.ThemeIcon(icon("tabler:scale", 22), size=36, radius="md", variant="gradient",
-                                  gradient={"from": "blue", "to": "cyan", "deg": 135}),
+                    html.Img(src=app.get_asset_url("img/ball.svg"), className="brand-ball", alt=""),
                     dmc.Stack(
                         [
-                            dmc.Text("Transfer Fee Fairness Audit", fw=700, fz={"base": "sm", "sm": "md"}, lh=1.1),
+                            dmc.Text("Transfer Fee Fairness Audit", className="brand-title"),
                             dmc.Text("Is the model accurate in the same way for everyone?",
-                                     size="xs", c="dimmed", visibleFrom="sm"),
+                                     size="xs", className="brand-sub", visibleFrom="sm"),
                         ],
                         gap=0,
                     ),
@@ -76,14 +75,15 @@ header = dmc.AppShellHeader(
             dmc.Group(
                 [
                     dmc.Tooltip(
-                        dmc.Badge("Research use only", color="gray", variant="outline",
+                        dmc.Badge("Research use only", variant="outline", className="header-pill",
                                   leftSection=icon("tabler:flask", 12), visibleFrom="sm"),
                         label="Built on scraped Transfermarkt / FIFA data. See the model card.",
                     ),
                     dmc.Tooltip(
                         dmc.ActionIcon(icon("tabler:moon-stars", 18), id="scheme-toggle", variant="default",
-                                       size="lg", radius="md", **{"aria-label": "Toggle dark mode"}),
-                        label="Toggle light / dark",
+                                       size="lg", radius="md", className="header-pill",
+                                       **{"aria-label": "Toggle floodlights (dark mode)"}),
+                        label="Floodlights on / off",
                     ),
                 ],
                 gap="sm",
@@ -112,7 +112,7 @@ app.layout = dmc.MantineProvider(
                 dmc.AppShellMain(dmc.Container(dash.page_container, size="xl", px={"base": 0, "sm": "md"})),
             ],
             id="appshell",
-            header={"height": 64},
+            header={"height": 68},
             navbar={"width": 280, "breakpoint": "sm", "collapsed": {"mobile": True}},
             padding="lg",
         ),
