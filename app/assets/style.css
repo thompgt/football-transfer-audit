@@ -1,20 +1,259 @@
-/* Light polish on top of Mantine. Colours come from Mantine's own variables so
-   both colour schemes stay consistent. */
+/* Matchday theme on top of Mantine: mown-pitch greens, white crossbar
+   accents and condensed display type. Colours come from Mantine variables
+   (the custom "pitch" palette) so light and dark mode stay in step. */
+
+@import url("https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@600;700;800&family=Bebas+Neue&display=swap");
+
+:root {
+  --pitch-stripe-a: #1f8b45;
+  --pitch-stripe-b: #23994c;
+  --pitch-deep: #0b3b1f;
+  --crossbar: #ffffff;
+  --display-font: "Bebas Neue", "Oswald", Impact, "Arial Narrow", sans-serif;
+  --number-font: "Barlow Condensed", "Arial Narrow", "Segoe UI", sans-serif;
+}
 
 body {
   background: var(--mantine-color-body);
 }
 
+/* ---------------------------------------------------------------- header */
+.mantine-AppShell-header {
+  background:
+    repeating-linear-gradient(90deg, var(--pitch-stripe-a) 0 70px, var(--pitch-stripe-b) 70px 140px);
+  border-bottom: 4px solid var(--crossbar) !important;
+  box-shadow: 0 4px 14px rgba(6, 40, 20, 0.25);
+  color: #fff;
+}
+
+.mantine-AppShell-header .brand-title {
+  font-family: var(--display-font);
+  font-size: 1.65rem;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  color: #fff;
+  text-shadow: 0 2px 0 rgba(0, 0, 0, 0.18);
+}
+
+.mantine-AppShell-header .brand-sub {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.brand-ball {
+  width: 38px;
+  height: 38px;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.35));
+  transition: transform 0.6s ease;
+}
+
+.brand-ball:hover {
+  transform: rotate(360deg);
+}
+
+.mantine-AppShell-header .mantine-Burger-burger,
+.mantine-AppShell-header .mantine-Burger-burger::before,
+.mantine-AppShell-header .mantine-Burger-burger::after {
+  background-color: #fff;
+}
+
+.header-pill {
+  background: rgba(255, 255, 255, 0.14) !important;
+  color: #fff !important;
+  border: 1px solid rgba(255, 255, 255, 0.6) !important;
+}
+
+/* ---------------------------------------------------------------- navbar */
+.mantine-AppShell-navbar {
+  background: linear-gradient(180deg, #0f3d22 0%, #0a2c18 100%);
+  border-right: 3px solid var(--crossbar) !important;
+}
+
+.mantine-AppShell-navbar .nav-section {
+  font-family: var(--display-font);
+  font-size: 1.05rem;
+  letter-spacing: 0.12em;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.mantine-AppShell-navbar .mantine-NavLink-root {
+  color: rgba(255, 255, 255, 0.9);
+  margin-bottom: 2px;
+}
+
+.mantine-AppShell-navbar .mantine-NavLink-root:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.mantine-AppShell-navbar .mantine-NavLink-description {
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.mantine-AppShell-navbar .mantine-NavLink-root[data-active] {
+  background: #fff;
+  color: var(--mantine-color-pitch-8);
+  box-shadow: inset 4px 0 0 var(--mantine-color-pitch-5);
+}
+
+.mantine-AppShell-navbar .mantine-NavLink-root[data-active] .mantine-NavLink-label {
+  font-weight: 700;
+}
+
+.mantine-AppShell-navbar .mantine-NavLink-root[data-active] .mantine-NavLink-description {
+  color: var(--mantine-color-pitch-7);
+}
+
+/* ------------------------------------------------------------ main area */
 [data-mantine-color-scheme="light"] .mantine-AppShell-main {
-  background: var(--mantine-color-gray-0);
+  background-color: #f2f7f3;
+  background-image: url("img/pitch-lines.svg");
+  background-size: 1200px auto;
+  background-position: center 40px;
+  background-attachment: fixed;
 }
 
 [data-mantine-color-scheme="dark"] .mantine-AppShell-main {
-  background: var(--mantine-color-dark-8);
+  background-color: #0a170f;
+  background-image:
+    radial-gradient(ellipse at 15% -10%, rgba(255, 255, 255, 0.07), transparent 45%),
+    radial-gradient(ellipse at 85% -10%, rgba(255, 255, 255, 0.07), transparent 45%);
+}
+
+.mantine-Title-root {
+  letter-spacing: 0.035em;
+  line-height: 1.05;
 }
 
 .mantine-Card-root {
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  box-shadow: 0 1px 2px rgba(6, 40, 20, 0.06), 0 6px 18px rgba(6, 40, 20, 0.05);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.section-title {
+  font-family: var(--display-font);
+  font-size: 1.55rem;
+  letter-spacing: 0.04em;
+  line-height: 1.05;
+}
+
+/* A white crossbar over two green posts under every section title. */
+.section-title::after {
+  content: "";
+  display: block;
+  width: 56px;
+  height: 10px;
+  margin-top: 4px;
+  border: 3px solid var(--mantine-color-pitch-6);
+  border-bottom: none;
+  border-top-color: var(--mantine-color-pitch-7);
+}
+
+/* ------------------------------------------------------ scoreboard tiles */
+.scoreboard {
+  background: linear-gradient(180deg, #123f25 0%, #0b2c18 100%) !important;
+  border: 2px solid rgba(255, 255, 255, 0.85) !important;
+  color: #fff;
+  position: relative;
+  overflow: hidden;
+}
+
+.scoreboard::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.035) 0 18px, transparent 18px 36px);
+  pointer-events: none;
+}
+
+.scoreboard .score-label {
+  color: rgba(255, 255, 255, 0.7);
+  letter-spacing: 0.08em;
+}
+
+.scoreboard .score-num {
+  font-family: var(--number-font);
+  font-weight: 800;
+  font-size: 2.4rem;
+  line-height: 1;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+}
+
+.scoreboard .score-hint {
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.scoreboard:hover {
+  transform: translateY(-2px);
+}
+
+/* ------------------------------------------------------------------ hero */
+.pitch-hero {
+  position: relative;
+  border-radius: var(--mantine-radius-lg);
+  overflow: hidden;
+  min-height: 180px;
+  border: 3px solid var(--crossbar);
+  box-shadow: 0 10px 30px rgba(6, 40, 20, 0.25);
+  background: var(--pitch-deep) url("img/pitch-hero.svg") center / cover no-repeat;
+  color: #fff;
+}
+
+.pitch-hero .hero-content {
+  position: relative;
+  padding: 28px 32px;
+  max-width: 720px;
+}
+
+.pitch-hero .hero-kicker {
+  font-family: var(--number-font);
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  font-size: 0.8rem;
+  color: #b8f5cc;
+}
+
+.pitch-hero .hero-title {
+  font-family: var(--display-font);
+  font-size: clamp(2.2rem, 4.5vw, 3.4rem);
+  line-height: 0.95;
+  letter-spacing: 0.03em;
+  color: #fff;
+  text-shadow: 0 3px 0 rgba(0, 0, 0, 0.25);
+}
+
+.pitch-hero .hero-sub {
+  color: rgba(255, 255, 255, 0.88);
+  max-width: 560px;
+}
+
+/* ----------------------------------------------------- technique cards */
+.technique-card {
+  border-top: 5px solid var(--mantine-color-pitch-6) !important;
+}
+
+.technique-card:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 10px 24px rgba(6, 40, 20, 0.12);
+}
+
+.formula {
+  font-family: var(--mantine-font-family-monospace);
+  font-size: 0.85rem;
+  background: var(--mantine-color-pitch-0);
+  border-left: 4px solid var(--mantine-color-pitch-6);
+  padding: 8px 12px;
+  border-radius: 6px;
+  white-space: pre-wrap;
+}
+
+[data-mantine-color-scheme="dark"] .formula {
+  background: rgba(60, 207, 110, 0.08);
+}
+
+.goal-art {
+  width: 120px;
+  opacity: 0.9;
 }
 
 .js-plotly-plot .plotly .modebar {

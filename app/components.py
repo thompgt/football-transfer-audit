@@ -29,14 +29,33 @@ def page_header(title: str, subtitle: str, icon_name: str) -> dmc.Group:
 
 
 def stat_tile(label: str, value: str, hint: str | None = None, badge=None) -> dmc.Card:
+    """A stadium-scoreboard tile: white condensed numerals on deep green."""
     children = [
-        dmc.Group([dmc.Text(label, size="xs", tt="uppercase", fw=600, c="dimmed"), badge or None],
+        dmc.Group([dmc.Text(label, size="xs", tt="uppercase", fw=700, className="score-label"), badge or None],
                   justify="space-between", wrap="nowrap"),
-        dmc.Text(value, fz=28, fw=700, lh=1.2, mt=6, style={"fontVariantNumeric": "tabular-nums"}),
+        dmc.Text(value, className="score-num", mt=8),
     ]
     if hint:
-        children.append(dmc.Text(hint, size="xs", c="dimmed", mt=4))
-    return dmc.Card(children)
+        children.append(dmc.Text(hint, size="xs", className="score-hint", mt=6))
+    return dmc.Card(children, className="scoreboard")
+
+
+def pitch_hero(kicker: str, title: str, subtitle: str, *extra) -> dmc.Box:
+    """A banner over an illustrated pitch (``assets/img/pitch-hero.svg``)."""
+    return dmc.Box(
+        dmc.Stack(
+            [
+                dmc.Text(kicker, className="hero-kicker"),
+                dmc.Text(title, className="hero-title"),
+                dmc.Text(subtitle, className="hero-sub", size="sm"),
+                *extra,
+            ],
+            gap=6,
+            className="hero-content",
+        ),
+        className="pitch-hero",
+        mb="lg",
+    )
 
 
 _VERDICTS = {
@@ -55,14 +74,14 @@ def support_badge(verdict: str) -> dmc.Badge:
     """Support level of a group, always as an icon + label (never colour alone)."""
     v = str(verdict)
     if v.startswith("conclusive"):
-        return dmc.Badge("conclusive", color="blue", variant="light", leftSection=icon("tabler:check", 12))
+        return dmc.Badge("conclusive", color="pitch", variant="light", leftSection=icon("tabler:check", 12))
     if v.startswith("inconclusive"):
         return dmc.Badge(v, color="gray", variant="outline", leftSection=icon("tabler:question-mark", 12))
     return dmc.Badge(v, color="gray", variant="default", leftSection=icon("tabler:eye-off", 12))
 
 
 def callout(title: str, children, kind: str = "info") -> dmc.Alert:
-    colors = {"info": ("blue", "tabler:info-circle"), "warn": ("yellow", "tabler:alert-triangle"),
+    colors = {"info": ("pitch", "tabler:ball-football"), "warn": ("yellow", "tabler:alert-triangle"),
               "good": ("teal", "tabler:circle-check"), "bad": ("red", "tabler:alert-octagon")}
     color, icon_name = colors[kind]
     return dmc.Alert(children, title=title, color=color, variant="light", radius="md",
@@ -70,7 +89,7 @@ def callout(title: str, children, kind: str = "info") -> dmc.Alert:
 
 
 def section(title: str, description: str | None, *children) -> dmc.Card:
-    head = [dmc.Text(title, fw=650, size="lg")]
+    head = [dmc.Text(title, className="section-title")]
     if description:
         head.append(dmc.Text(description, size="sm", c="dimmed"))
     return dmc.Card([dmc.Stack(head, gap=2, mb="md"), *children])

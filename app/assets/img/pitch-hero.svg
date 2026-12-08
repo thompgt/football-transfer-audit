@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Football pitch with a goal and ball">
+  <defs>
+    <linearGradient id="shade" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#0b3b1f" stop-opacity="0.92"/>
+      <stop offset="0.55" stop-color="#0b3b1f" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#0b3b1f" stop-opacity="0.05"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="75" height="300" fill="#23994c"/><rect x="75" y="0" width="75" height="300" fill="#1f8b45"/><rect x="150" y="0" width="75" height="300" fill="#23994c"/><rect x="225" y="0" width="75" height="300" fill="#1f8b45"/><rect x="300" y="0" width="75" height="300" fill="#23994c"/><rect x="375" y="0" width="75" height="300" fill="#1f8b45"/><rect x="450" y="0" width="75" height="300" fill="#23994c"/><rect x="525" y="0" width="75" height="300" fill="#1f8b45"/><rect x="600" y="0" width="75" height="300" fill="#23994c"/><rect x="675" y="0" width="75" height="300" fill="#1f8b45"/><rect x="750" y="0" width="75" height="300" fill="#23994c"/><rect x="825" y="0" width="75" height="300" fill="#1f8b45"/><rect x="900" y="0" width="75" height="300" fill="#23994c"/><rect x="975" y="0" width="75" height="300" fill="#1f8b45"/><rect x="1050" y="0" width="75" height="300" fill="#23994c"/><rect x="1125" y="0" width="75" height="300" fill="#1f8b45"/>
+  <g fill="none" stroke="#ffffff" stroke-opacity="0.85" stroke-width="4">
+    <rect x="30" y="20" width="1120" height="260"/>
+    <line x1="590" y1="20" x2="590" y2="280"/>
+    <circle cx="590" cy="150" r="62"/>
+    <rect x="1000" y="70" width="150" height="160"/>
+    <rect x="1100" y="110" width="50" height="80"/>
+    <path d="M 1000 112 A 62 62 0 0 0 1000 188"/>
+    <rect x="30" y="70" width="150" height="160"/>
+    <rect x="30" y="110" width="50" height="80"/>
+    <path d="M 180 112 A 62 62 0 0 1 180 188"/>
+  </g>
+  <circle cx="590" cy="150" r="5" fill="#fff"/>
+  <circle cx="1050" cy="150" r="5" fill="#fff"/>
+  <g stroke="#ffffff" stroke-opacity="0.55" stroke-width="1.4"><line x1="1150" y1="105" x2="1150" y2="195"/><line x1="1156" y1="105" x2="1156" y2="195"/><line x1="1162" y1="105" x2="1162" y2="195"/><line x1="1168" y1="105" x2="1168" y2="195"/><line x1="1174" y1="105" x2="1174" y2="195"/><line x1="1180" y1="105" x2="1180" y2="195"/><line x1="1186" y1="105" x2="1186" y2="195"/><line x1="1192" y1="105" x2="1192" y2="195"/><line x1="1150" y1="105" x2="1192" y2="105"/><line x1="1150" y1="115" x2="1192" y2="115"/><line x1="1150" y1="125" x2="1192" y2="125"/><line x1="1150" y1="135" x2="1192" y2="135"/><line x1="1150" y1="145" x2="1192" y2="145"/><line x1="1150" y1="155" x2="1192" y2="155"/><line x1="1150" y1="165" x2="1192" y2="165"/><line x1="1150" y1="175" x2="1192" y2="175"/><line x1="1150" y1="185" x2="1192" y2="185"/><line x1="1150" y1="195" x2="1192" y2="195"/></g>
+  <path d="M1150 100 H1196 V200 H1150" fill="none" stroke="#ffffff" stroke-width="9" stroke-linejoin="round"/>
+  <g stroke="#ffffff" stroke-opacity="0.7" stroke-width="4" stroke-linecap="round">
+    <line x1="880" y1="172" x2="940" y2="168"/><line x1="890" y1="186" x2="938" y2="184"/><line x1="900" y1="158" x2="942" y2="154"/>
+  </g>
+  <svg x="944" y="142" width="44" height="44" viewBox="0 0 100 100">
+  <defs>
+    <clipPath id="c"><circle cx="50" cy="50" r="46"/></clipPath>
+    <radialGradient id="g" cx="38%" cy="32%" r="75%"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#d9dee3"/></radialGradient>
+  </defs>
+  <circle cx="50" cy="50" r="46" fill="url(#g)"/>
+  <g clip-path="url(#c)" fill="#14171a" stroke="#14171a" stroke-width="2.2" stroke-linecap="round">
+    <polygon points="50.00,37.00 62.36,45.98 57.64,60.52 42.36,60.52 37.64,45.98"/>
+    <line x1="50.00" y1="37.00" x2="50.00" y2="23.00"/><line x1="50.00" y1="23.00" x2="31.50" y2="17.96"/><line x1="50.00" y1="23.00" x2="68.50" y2="17.96"/><line x1="62.36" y1="45.98" x2="75.68" y2="41.66"/><line x1="75.68" y1="41.66" x2="74.76" y2="22.50"/><line x1="75.68" y1="41.66" x2="86.19" y2="57.69"/><line x1="57.64" y1="60.52" x2="65.87" y2="71.84"/><line x1="65.87" y1="71.84" x2="83.80" y2="65.05"/><line x1="65.87" y1="71.84" x2="53.87" y2="86.80"/><line x1="42.36" y1="60.52" x2="34.13" y2="71.84"/><line x1="34.13" y1="71.84" x2="46.13" y2="86.80"/><line x1="34.13" y1="71.84" x2="16.20" y2="65.05"/><line x1="37.64" y1="45.98" x2="24.32" y2="41.66"/><line x1="24.32" y1="41.66" x2="13.81" y2="57.69"/><line x1="24.32" y1="41.66" x2="25.24" y2="22.50"/>
+    <polygon points="69.40,23.30 65.40,11.00 75.86,3.40 86.32,11.00 82.33,23.30"/><polygon points="81.38,60.20 91.85,52.60 102.31,60.20 98.31,72.50 85.38,72.50"/><polygon points="50.00,83.00 60.46,90.60 56.47,102.90 43.53,102.90 39.54,90.60"/><polygon points="18.62,60.20 14.62,72.50 1.69,72.50 -2.31,60.20 8.15,52.60"/><polygon points="30.60,23.30 17.67,23.30 13.68,11.00 24.14,3.40 34.60,11.00"/>
+  </g>
+  <circle cx="50" cy="50" r="46" fill="none" stroke="#14171a" stroke-width="3"/>
+</svg>
+  <rect width="1200" height="300" fill="url(#shade)"/>
+</svg>
