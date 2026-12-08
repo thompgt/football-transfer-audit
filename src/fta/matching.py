@@ -120,6 +120,8 @@ def strict_join(
         "overall", "potential", "Nationality", "age", "player_positions",
         "contract_valid_until", "attacking_finishing", "attacking_crossing",
         "mentality_positioning", "mentality_vision", "fifa_edition",
+        "international_reputation", "wage_eur", "pace", "shooting", "passing",
+        "dribbling", "defending", "physic", "loaned_from",
         "n_namesakes", "overall_spread", "is_ambiguous",
     )
     value_cols = [c for c in carried if c in f.columns]
