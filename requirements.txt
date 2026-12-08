@@ -22,6 +22,13 @@ seaborn==0.13.2
 shap==0.48.0
 lime==0.2.0.1
 
+# --- interactive explorer (app/) --------------------------------------------
+dash==4.5.2
+dash-mantine-components==3.1.0
+dash-iconify==0.1.2
+plotly==7.2.0
+waitress==3.0.2
+
 # --- notebooks ---------------------------------------------------------------
 jupyterlab==4.6.3
 notebook==7.6.1

@@ -233,6 +233,8 @@ flowchart TD
 | Path | Contents |
 |---|---|
 | `predict_10_factors.py` | Loads transfers + FIFA ratings, engineers the 10 audit factors, trains the Random Forest, and generates the SHAP/LIME plots in `plots/`. |
+| `app/` | Interactive audit explorer (Dash + Mantine): scorecard, regional disparity, join bias, proxy leakage, per-transfer predictions with intervals and SHAP/LIME, nationality counterfactuals, and a model card. See [Interactive explorer](#interactive-explorer). |
+| `src/fta/explorer.py` | The explorer's model layer: reproduces the audit's primary model and adds conformal intervals, SHAP in M€ and counterfactuals. |
 | `viz.py` | Generates the headline `fairness_audit.png` chart from the region-level residuals computed in the notebook audit. |
 | `notebooks/cleaned_model_pipeline.ipynb` | The canonical, fully documented audit pipeline (cleaning → feature engineering → fairness-aware modeling → Simpson's paradox diagnostics → explainability). See `docs/cleaned_model_pipeline_workflow.md` for a plain-English walkthrough of every stage. |
 | `notebooks/eda_transfers_ratings.ipynb`, `notebooks/adjusted_original_notebook.ipynb` | Exploratory analysis and the earlier/original pipeline the audit started from. |
@@ -454,6 +456,44 @@ scenario player that is missing from the join is a hard error, not a silent
 fallback to an arbitrary row — pass `--skip-missing-scenarios` to downgrade it
 to a warning.
 
+### Interactive explorer
+
+A web UI over the same package and results, for people who will not open a
+notebook:
+
+```bash
+pip install -r requirements.txt
+python scripts/run_audit.py          # only if results/ is missing or stale
+python -m app                        # http://127.0.0.1:8050
+```
+
+For a production-style server (works on Windows and Linux):
+
+```bash
+waitress-serve --host=0.0.0.0 --port=8050 app.main:server
+```
+
+`HOST`, `PORT` and `DASH_DEBUG=1` configure `python -m app`. The first start
+fits the model (~5 s) and caches it under `.cache/`; later starts load it in
+under a second, and the cache is rebuilt automatically when the data or
+`src/fta` changes.
+
+| Page | What it shows |
+|---|---|
+| Scorecard | The computed verdict, thresholds, model comparison and audit protocol. |
+| Regional disparity | Per-region error with bootstrap intervals, the global mean and the threshold band. Small groups are marked inconclusive. |
+| Join bias | Surname-collision rate by region and join attrition by league or season. |
+| Proxy leakage | How much of the regional gap each feature carries when shuffled. |
+| Explore a prediction | Any matched transfer: predicted fee with an 80% conformal interval against the actual fee, plus SHAP, LIME and the raw inputs. Training-set transfers are flagged as in-sample. |
+| Counterfactual | The same transfer with only nationality changed, and the top-10-nation flag's effect across the 2018 holdout. |
+| Model card | Intended use, non-use, limitations, data terms and provenance. |
+
+The UI transcribes no numbers. Audit figures come from `results/`, and
+`tests/test_explorer.py` checks that the explorer's model reproduces the
+committed holdout MAE exactly. It is an audit explorer, not a valuation tool:
+every fee is shown with its uncertainty, and the data terms rule out
+commercial use.
+
 ### Docker
 
 The whole audit runs reproducibly in a container built on
@@ -471,7 +511,7 @@ See `docker/README.md` for details.
 ### Tests
 
 ```bash
-pytest                                # 31 known-answer tests
+pytest                                # 36 known-answer tests
 python -m pytest tests/test_matching.py -v   # the join-bias tests specifically
 ```
 
