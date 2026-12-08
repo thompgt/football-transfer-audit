@@ -304,7 +304,7 @@ flowchart TD
 | Path | Contents |
 |---|---|
 | `predict_10_factors.py` | Loads transfers + FIFA ratings, engineers the 10 audit factors, trains the Random Forest, and generates the SHAP/LIME plots in `plots/`. |
-| `app/` | Interactive audit explorer (Dash + Mantine): scorecard, regional disparity, join bias, proxy leakage, per-transfer predictions with intervals and SHAP/LIME, nationality counterfactuals, a visual playbook of every fairness technique, and a model card. Matchday theme with original SVG artwork in `app/assets/img`. See [Interactive explorer](#interactive-explorer). |
+| `app/` | Interactive audit explorer (Dash + Mantine): scorecard, regional disparity, join bias, proxy leakage, per-transfer predictions with intervals and SHAP/LIME, nationality counterfactuals, a page per technique showing what it changed, and a model card. Matchday theme with original SVG artwork in `app/assets/img`. See [Interactive explorer](#interactive-explorer). |
 | `src/fta/pipeline.py` | The one dataset build (join, temporal split, fold-safe and as-of aggregates, features) used by the audit script, the explorer, the techniques and the tests. |
 | `src/fta/leagues.py` | League-label disambiguation: country by club for shared labels, FIFA country spellings. |
 | `scripts/select_model.py` | Rolling-origin CV inside the training seasons for feature, target and model choice; writes `results/model_selection.csv`. |
@@ -557,7 +557,7 @@ per-region residuals with bootstrap intervals, and writes:
 | `results/attrition.csv` | Join match rate by selling league, buying league and season. |
 | `results/ambiguity.csv` | Surname-collision rate and namesake ability spread by region. |
 | `results/proxy_leakage.csv` | Permutation test: how much of the regional gap each feature carries. |
-| `results/techniques.json` | Every notebook fairness technique re-run on the audit pipeline. Consumed by the explorer's Techniques page. |
+| `results/techniques.json` | Every notebook fairness technique re-run on the audit pipeline, plus `impact`: each technique with and without it (`fta.impact`). Consumed by the explorer's Techniques pages. |
 | `results/run_metadata.json` | Row counts, seeds, package versions, feature list for the run. |
 | `results/model_selection.csv` | Rolling-origin CV scores for every candidate feature set, target and model (from `scripts/select_model.py`). |
 
@@ -597,7 +597,7 @@ under a second, and the cache is rebuilt automatically when the data or
 | Proxy leakage | How much of the regional gap each feature carries when shuffled. |
 | Explore a prediction | Any matched transfer: predicted fee with an 80% conformal interval against the actual fee, plus SHAP, LIME and the raw inputs. Training-set transfers are flagged as in-sample. |
 | Counterfactual | The same transfer with only nationality changed, and the home-nation flag's effect across the 2018 holdout. |
-| Techniques | The full fairness playbook: 16 techniques by pipeline stage, and tabs for the fairness-performance frontier, reweighting, split design, hierarchical model and balancer, Simpson's paradox, calibration, conformal coverage, shadow model and SHAP/PDP/ICE, each with its formula and charts. |
+| Techniques | What each technique changed. An overview charts every technique's effect (largest regional gap and RMSE, without → with, on the same 2018 scorecard), and each of 15 techniques has its own page at `/techniques/<slug>` (e.g. `/techniques/leak-free-fifa`, `/techniques/verdict-rule`): where it acts in the pipeline, the model with and without it per region, the role it played in words generated from those numbers, and how it works (formula, code, charts). Join bias, proxy leakage and the nationality flip keep their own pages. |
 | Model card | Intended use, non-use, limitations, data terms and provenance. |
 
 The UI transcribes no numbers. Audit figures come from `results/`, and
