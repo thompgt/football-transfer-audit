@@ -63,7 +63,7 @@ header = dmc.AppShellHeader(
                                   gradient={"from": "blue", "to": "cyan", "deg": 135}),
                     dmc.Stack(
                         [
-                            dmc.Text("Transfer Fee Fairness Audit", fw=700, size="md", lh=1.1),
+                            dmc.Text("Transfer Fee Fairness Audit", fw=700, fz={"base": "sm", "sm": "md"}, lh=1.1),
                             dmc.Text("Is the model accurate in the same way for everyone?",
                                      size="xs", c="dimmed", visibleFrom="sm"),
                         ],
@@ -90,6 +90,7 @@ header = dmc.AppShellHeader(
             ),
         ],
         justify="space-between",
+        wrap="nowrap",
         h="100%",
         px="md",
     )
@@ -103,6 +104,7 @@ app.layout = dmc.MantineProvider(
     forceColorScheme="light",
     children=[
         dcc.Store(id="color-scheme", storage_type="local", data="light"),
+        dcc.Location(id="url"),
         dmc.AppShell(
             [
                 header,
@@ -136,6 +138,14 @@ clientside_callback(
     Output("appshell", "navbar"),
     Input("burger", "opened"),
     State("appshell", "navbar"),
+)
+
+# Close the mobile menu once a page is chosen.
+clientside_callback(
+    """(pathname) => false""",
+    Output("burger", "opened"),
+    Input("url", "pathname"),
+    prevent_initial_call=True,
 )
 
 

@@ -75,7 +75,8 @@ def layout(**_):
         "every regional claim is a claim about the transfers that survived the join.",
         dmc.Group(
             [
-                dmc.SegmentedControl(id="attrition-axis", value="League_to", radius="md",
+                dmc.SegmentedControl(id="attrition-axis", value="League_to", radius="md", fullWidth=True,
+                                     style={"maxWidth": 400},
                                      data=[{"value": k, "label": v} for k, v in AXES.items()]),
                 dmc.NumberInput(id="attrition-min", label=None, value=10, min=1, max=200, step=5, w=150,
                                 prefix="min rows ", radius="md"),

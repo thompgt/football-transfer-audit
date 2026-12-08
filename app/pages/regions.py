@@ -24,12 +24,12 @@ dash.register_page(__name__, path="/regions", name="Regional disparity", order=2
 
 METRICS = {
     "residual": {
-        "label": "Signed error (predicted − actual)",
+        "label": "Signed error",
         "col": "mean_residual", "lo": "residual_ci_low", "hi": "residual_ci_high",
         "axis": "Mean signed error, M€ (positive = model overvalues)",
     },
     "mae": {
-        "label": "Absolute error (MAE)",
+        "label": "Absolute error",
         "col": "MAE", "lo": "mae_ci_low", "hi": "mae_ci_high",
         "axis": "Mean absolute error, M€",
     },
@@ -57,6 +57,8 @@ def layout(**_):
         data=[{"value": k, "label": v["label"]} for k, v in METRICS.items()],
         radius="md",
         mb="sm",
+        style={"maxWidth": 420},
+        fullWidth=True,
     )
 
     chart = section(
