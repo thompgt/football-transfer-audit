@@ -229,7 +229,7 @@ def main() -> int:
     plt.tight_layout()
     plt.savefig(PLOTS / "shap_summary.png", dpi=140)
     plt.close()
-    print(f"Generated plot: shap_summary.png")
+    print("Generated plot: shap_summary.png")
 
     # ------------------------------------------------------------------ LIME
     from lime.lime_tabular import LimeTabularExplainer

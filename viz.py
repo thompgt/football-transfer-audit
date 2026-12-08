@@ -49,7 +49,7 @@ def load_region_stats(path: Path = RESULTS_PATH) -> dict:
 
 def main() -> int:
     payload = load_region_stats()
-    regions = [r for r in payload["regions"] if r["verdict"] != f"not reported (n < 5)"]
+    regions = [r for r in payload["regions"] if r["verdict"] != "not reported (n < 5)"]
     regions = [r for r in regions if r["residual_ci_low"] is not None]
     if not regions:
         raise SystemExit("No region clears the reporting floor; nothing to plot.")
