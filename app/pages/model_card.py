@@ -43,9 +43,9 @@ def layout(**_):
                 ["Type", "Random Forest regressor, 300 trees (scikit-learn)"],
                 ["Target", "Transfer fee in M€, divided by that season's median fee in training; "
                            "converted back for display"],
-                ["Inputs", "Ten factors: contract length, age, buying-league strength, FIFA overall and "
-                           "potential, two attacking proxies, top-10 nationality flag, position, "
-                           "home-nation move"],
+                ["Inputs", f"{len(ex.features)} features, chosen by cross-validation inside the training "
+                           f"seasons: {', '.join(ex.features)}. FIFA data from the edition released before "
+                           "the window; league and club strength from strictly earlier seasons"],
                 ["Training data", f"{meta['n_train']} matched transfers, seasons "
                                   f"{', '.join(map(str, cfg['train_seasons']))}"],
                 ["Evaluation", f"{meta['n_test']} matched transfers from the {cfg['holdout_season']} season, "

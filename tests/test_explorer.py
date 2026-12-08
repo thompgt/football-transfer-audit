@@ -24,7 +24,7 @@ def _row(**overrides):
 
 def test_nationality_counterfactual_only_touches_nationality_features():
     row = _row(Passport_Premium=0.0, Home_Nation_Transfer=0.0, Ability_Overall=82.0)
-    cf = Explorer.nationality_features(row, "England")
+    cf = Explorer.nationality_features(row, "England", TEN_FACTORS)
     assert cf["Passport_Premium"] == 1.0
     assert cf["Home_Nation_Transfer"] == 1.0  # Premier League -> England
     unchanged = [f for f in TEN_FACTORS if f not in {"Passport_Premium", "Home_Nation_Transfer"}]
@@ -33,9 +33,22 @@ def test_nationality_counterfactual_only_touches_nationality_features():
 
 def test_nationality_counterfactual_outside_top_nations():
     row = _row(Passport_Premium=1.0, Home_Nation_Transfer=1.0)
-    cf = Explorer.nationality_features(row, "Ghana")
+    cf = Explorer.nationality_features(row, "Ghana", TEN_FACTORS)
     assert cf["Passport_Premium"] == 0.0
     assert cf["Home_Nation_Transfer"] == 0.0
+
+
+def test_home_nation_counterfactual_reads_the_clubs_country_not_the_label():
+    # "Super League" is China, Switzerland or Greece depending on the club.
+    row = _row(Home_Nation_Transfer=0.0, League_to="Super League", Team_to="FC Basel")
+    assert Explorer.nationality_features(row, "Switzerland", TEN_FACTORS)["Home_Nation_Transfer"] == 1.0
+    assert Explorer.nationality_features(row, "China PR", TEN_FACTORS)["Home_Nation_Transfer"] == 0.0
+
+
+def test_counterfactual_without_passport_feature():
+    features = [f for f in TEN_FACTORS if f != "Passport_Premium"]
+    cf = Explorer.nationality_features(_row(), "England", features)
+    assert "Passport_Premium" not in cf.index
 
 
 @pytest.fixture(scope="module")

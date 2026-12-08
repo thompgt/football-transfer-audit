@@ -48,7 +48,7 @@ REPO_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
 from fta import config  # noqa: E402
-from fta.explorer import build_dataset  # noqa: E402
+from fta.pipeline import build_dataset  # noqa: E402
 from fta.features import TEN_FACTORS  # noqa: E402
 
 PLOTS = REPO_ROOT / "plots"
@@ -146,7 +146,7 @@ def main() -> int:
     PLOTS.mkdir(exist_ok=True)
 
     print("Loading and joining data...")
-    df, X, split, agg = build_dataset()
+    df, X, split, agg = build_dataset("ten")
     print(f"Dataset: {len(df)} matched transfers "
           f"({len(split.train_idx)} train {config.TRAIN_SEASONS} / "
           f"{len(split.test_idx)} test {config.HOLDOUT_SEASON})")

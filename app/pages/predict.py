@@ -22,7 +22,6 @@ from app.components import (
     stat_tile,
 )
 from app.theme import GRAPH_CONFIG, style_figure, tokens
-from fta.features import TEN_FACTORS
 
 dash.register_page(__name__, path="/predict", name="Explore a prediction", order=5, section="Model",
                    icon="tabler:target-arrow", nav_hint="Fee, interval and explanation")
@@ -108,12 +107,12 @@ def _contribution_figure(names, values, scheme, xlabel):
 def _lime_weights(ex, idx, season):
     from lime.lime_tabular import LimeTabularExplainer
 
-    X_train = ex.X.loc[ex.split.train_idx, TEN_FACTORS]
-    explainer = LimeTabularExplainer(X_train.values, feature_names=TEN_FACTORS, mode="regression",
+    X_train = ex.X.loc[ex.split.train_idx, ex.features]
+    explainer = LimeTabularExplainer(X_train.values, feature_names=ex.features, mode="regression",
                                      random_state=42)
-    row = ex.X.loc[idx, TEN_FACTORS].to_numpy(dtype=float)
+    row = ex.X.loc[idx, ex.features].to_numpy(dtype=float)
     exp = explainer.explain_instance(
-        row, lambda a: ex.model.predict(pd.DataFrame(a, columns=TEN_FACTORS)), num_features=len(TEN_FACTORS)
+        row, lambda a: ex.model.predict(pd.DataFrame(a, columns=ex.features)), num_features=len(ex.features)
     )
     scale = float(ex.season_scale([season])[0])
     rules, weights = zip(*exp.as_list())
@@ -193,7 +192,7 @@ def predict_body(player_id, scheme):
                 f"Starts from the model's average prediction for {season} ({fmt_meur(float(base[0]), digits=1)}). "
                 "Blue features push this player's predicted fee up, red push it down. Bars add up to the prediction.",
                 size="sm", c="dimmed"),
-            dcc.Graph(figure=_contribution_figure(TEN_FACTORS, shap_vals, scheme, "SHAP contribution, M€"),
+            dcc.Graph(figure=_contribution_figure(ex.features, shap_vals, scheme, "SHAP contribution, M€"),
                       config=GRAPH_CONFIG),
         ],
         gap="xs",
@@ -213,7 +212,7 @@ def predict_body(player_id, scheme):
 
     inputs_panel = data_table(
         ["Feature", "Value for this transfer", "Training median"],
-        [[f, f"{X_row.iloc[0][f]:.1f}", f"{ex.X.loc[ex.split.train_idx, f].median():.1f}"] for f in TEN_FACTORS],
+        [[f, f"{X_row.iloc[0][f]:.1f}", f"{ex.X.loc[ex.split.train_idx, f].median():.1f}"] for f in ex.features],
         numeric_cols={1, 2},
     )
 

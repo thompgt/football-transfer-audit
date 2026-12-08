@@ -42,9 +42,11 @@ FACE_STATS = ["pace", "shooting", "passing", "dribbling", "defending", "physic"]
 # The extended set, chosen by rolling-origin CV on the training seasons only
 # (scripts/select_model.py): the ten factors' football core, plus pre-window
 # status (reputation, wage, loan) and market context on both sides of the deal.
-# It drops the hand-built xG/xA proxies and Passport_Premium, a nationality flag
-# that added nothing in CV. FIFA's six face attributes were tried as well
-# (``extended_face``) and made CV error worse.
+# It drops the hand-built xG/xA proxies and Passport_Premium. Adding the
+# passport flag back moves CV MAE by 0.3%, inside fold-to-fold noise; a
+# nationality flag in a fairness-audited model needs evidence to be in, not
+# out. FIFA's six face attributes were tried as well (``extended_face``) and
+# made CV error worse.
 EXTENDED_FEATURES = [
     "Contract_Duration", "Age_Feature", "Ability_Overall", "Ability_Potential",
     "Position_Feature", "Home_Nation_Transfer", "Financial_Strength",

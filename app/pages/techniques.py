@@ -917,9 +917,11 @@ def _explain_note(shp: dict):
     total = sum(shp["mean_abs"])
     share = dict(zip(shp["features"], (v / total for v in shp["mean_abs"])))
     top2 = shp["features"][:2]
-    flags = share.get("Passport_Premium", 0) + share.get("Home_Nation_Transfer", 0)
+    present = [f for f in ("Passport_Premium", "Home_Nation_Transfer") if f in share]
+    flags = sum(share[f] for f in present)
     text = (f"{top2[0]} and {top2[1]} carry {fmt_pct(share[top2[0]] + share[top2[1]], 0)} of the mean |SHAP|; "
-            f"the two nationality flags together carry {fmt_pct(flags, 1)}. ")
+            f"the explicit nationality input{'s' if len(present) > 1 else ''} ({', '.join(present)}) "
+            f"carr{'y' if len(present) > 1 else 'ies'} {fmt_pct(flags, 1)}. ")
     solid = [r for r in shp["by_region"] if r["n"] >= 30]
     if len(solid) >= 2:
         a, b = solid[0], solid[1]

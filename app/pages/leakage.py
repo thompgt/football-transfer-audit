@@ -10,22 +10,11 @@ from dash import Input, Output, callback
 from app import data
 from app.components import callout, data_table, fmt_meur, graph, page_header, section
 from app.theme import style_figure, tokens
+from fta.pipeline import FEATURE_NOTES
 
 dash.register_page(__name__, path="/proxy-leakage", name="Proxy leakage", order=4, section="Audit",
                    icon="tabler:route", nav_hint="Where nationality can sneak in")
 
-FEATURE_NOTES = {
-    "Contract_Duration": "Years left on contract at the move",
-    "Age_Feature": "Player age at the move",
-    "Financial_Strength": "Buying league's 3-season median fee (training fold only)",
-    "Ability_Overall": "FIFA overall rating, edition before the window",
-    "Ability_Potential": "FIFA potential rating, same edition",
-    "xG_Proxy": "Finishing + positioning (a proxy, not measured xG)",
-    "xA_Proxy": "Vision + crossing (a proxy, not measured xA)",
-    "Passport_Premium": "1 if a top-10 footballing nationality",
-    "Position_Feature": "0 GK · 1 DEF · 2 MID · 3 FWD",
-    "Home_Nation_Transfer": "1 if moving to a league in the player's own country",
-}
 
 
 def layout(**_):
@@ -61,7 +50,7 @@ def layout(**_):
 
     table = section(
         "Feature reference",
-        "Inputs of the ten-factor model and what the permutation did to the gap.",
+        "Inputs of the primary model and what the permutation did to the gap.",
         data_table(
             ["Feature", "Meaning", "Gap after shuffling", "Gap removed"],
             [[r.feature, FEATURE_NOTES.get(r.feature, ""), fmt_meur(r.permuted_max_gap, digits=3),

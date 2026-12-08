@@ -27,9 +27,6 @@ from fta.features import TOP_NATIONS
 dash.register_page(__name__, path="/counterfactual", name="Counterfactual", order=6, section="Model",
                    icon="tabler:arrows-exchange", nav_hint="Change only the nationality")
 
-NATIONALITY_FEATURES = ["Passport_Premium", "Home_Nation_Transfer"]
-
-
 def _nationalities() -> list[str]:
     return sorted(data.explorer().df["Nationality"].dropna().unique().tolist())
 
@@ -43,8 +40,10 @@ def layout(**_):
                         "tabler:arrows-exchange"),
             callout(
                 "What this can and cannot show",
-                "In this model nationality reaches the prediction through two explicit inputs: the "
-                "top-10-nation flag and the home-nation-move flag. This page changes only those. It cannot "
+                "In this model nationality reaches the prediction through one explicit input: the "
+                "home-nation-move flag (1 when the buying club's league is in the player's own country). "
+                "The old top-10-nation passport flag is no longer an input: it did not improve "
+                "cross-validated accuracy. This page changes only nationality inputs. It cannot "
                 "see nationality entering through correlated inputs such as the buying league or FIFA ratings "
                 "that lag outside Europe. The Proxy leakage page measures that channel.",
                 "info",
@@ -64,8 +63,8 @@ def layout(**_):
             ),
             dcc.Loading(dmc.Box(id="cf-body"), type="dot", delay_show=300),
             section(
-                "Across the 2018 holdout: what the passport flag is worth to the model",
-                "For every held-out transfer: predicted fee with the top-10-nation flag switched on, minus "
+                "Across the 2018 holdout: what a home-nation move is worth to the model",
+                "For every held-out transfer: predicted fee with the home-nation flag switched on, minus "
                 "with it off. Everything else held fixed. Each dot is one transfer.",
                 graph("cf-population"),
             ),
@@ -85,18 +84,22 @@ def cf_body(player_id, nationality, scheme):
     season = int(row["Season_transferred"])
 
     original = ex.X.loc[[idx]]
-    cf = pd.DataFrame([ex.nationality_features(row, nationality)], index=[idx])
+    cf = pd.DataFrame([ex.nationality_features(row, nationality, ex.features)], index=[idx])
     p0, lo0, hi0 = (float(v[0]) for v in ex.predict_interval(original, [season]))
     p1, lo1, hi1 = (float(v[0]) for v in ex.predict_interval(cf, [season]))
     delta = p1 - p0
-    changed = [f for f in NATIONALITY_FEATURES if original.iloc[0][f] != cf.iloc[0][f]]
+    flags = ex.nationality_flags()
+    changed = [f for f in flags if original.iloc[0][f] != cf.iloc[0][f]]
 
     if not changed:
         verdict = callout(
             "No input changed",
-            f"{row['Nationality']} and {nationality} give the same values for both nationality inputs "
-            f"(top-10 nation: {'yes' if nationality in TOP_NATIONS else 'no'}), so the model cannot tell "
-            "them apart. Pick a nationality on the other side of the top-10 list.",
+            f"{row['Nationality']} and {nationality} give the same value for every nationality input "
+            f"({', '.join(flags)}), so the model cannot tell them apart. The buying club plays in "
+            f"{row.get('league_country_to') or 'an unmapped country'}: pick that nationality to switch the "
+            "home-nation flag."
+            + (f" Top-10 nation: {'yes' if nationality in TOP_NATIONS else 'no'}."
+               if "Passport_Premium" in flags else ""),
             "info",
         )
     else:
@@ -149,7 +152,7 @@ def cf_body(player_id, nationality, scheme):
                         "Everything else is identical.",
                         data_table(
                             ["Feature", f"As {row['Nationality']}", f"As {nationality}"],
-                            [[f, f"{original.iloc[0][f]:.0f}", f"{cf.iloc[0][f]:.0f}"] for f in NATIONALITY_FEATURES],
+                            [[f, f"{original.iloc[0][f]:.0f}", f"{cf.iloc[0][f]:.0f}"] for f in flags],
                             numeric_cols={1, 2},
                         ),
                     ),
@@ -165,7 +168,7 @@ def cf_body(player_id, nationality, scheme):
 @callback(Output("cf-population", "figure"), Input("color-scheme", "data"))
 def cf_population(scheme):
     t = tokens(scheme)
-    effect = data.explorer().passport_flip_effect()
+    effect = data.explorer().flag_flip_effect("Home_Nation_Transfer")
     counts = effect["Region"].value_counts()
     regions = counts.index.tolist()[::-1]  # largest at the top
     fig = go.Figure()
