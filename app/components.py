@@ -105,3 +105,14 @@ def data_table(head: list[str], rows: list[list], numeric_cols: set[int] = froze
         striped=True, highlightOnHover=True, verticalSpacing="sm", tabularNums=True,
     )
     return dmc.TableScrollContainer(table, minWidth=560)
+
+
+def player_select(select_id: str, label: str = "Transfer") -> dmc.Select:
+    """Searchable transfer picker, holdout transfers first."""
+    from app import data
+
+    return dmc.Select(
+        id=select_id, label=label, data=data.player_options(), value=data.default_player(),
+        searchable=True, nothingFoundMessage="No matching transfer", maxDropdownHeight=360,
+        leftSection=icon("tabler:search", 16), radius="md", w="100%", allowDeselect=False,
+    )

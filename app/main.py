@@ -141,9 +141,12 @@ clientside_callback(
 
 def _warm_model() -> None:
     """Fit or load the explorer in the background so model pages open fast."""
-    from app.data import explorer
+    from app.data import explorer, player_options
 
-    explorer()
+    ex = explorer()
+    ex.shap_explainer()
+    player_options()
+    import lime.lime_tabular  # noqa: F401  (first import takes a couple of seconds)
 
 
 def run() -> None:

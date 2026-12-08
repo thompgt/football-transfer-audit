@@ -119,6 +119,22 @@ class Explorer:
         return out
 
     # -------------------------------------------------------------- SHAP
+    def shap_explainer(self):
+        """A TreeExplainer for the fitted forest, built once (~2 s) and reused."""
+        cached = self.__dict__.get("_shap_explainer")
+        if cached is None:
+            import shap
+
+            cached = shap.TreeExplainer(self.model)
+            self.__dict__["_shap_explainer"] = cached
+        return cached
+
+    def __getstate__(self):
+        # The explainer is cheap to rebuild relative to its size on disk.
+        state = dict(self.__dict__)
+        state.pop("_shap_explainer", None)
+        return state
+
     def shap_contributions(self, X_rows: pd.DataFrame, seasons):
         """SHAP values in millions of euros, plus the base value per row.
 
@@ -126,9 +142,7 @@ class Explorer:
         multiplication, so scaling SHAP values by the same factor keeps them
         additive: ``base + sum(contributions) == predicted fee``.
         """
-        import shap
-
-        explainer = shap.TreeExplainer(self.model)
+        explainer = self.shap_explainer()
         values = np.asarray(explainer.shap_values(X_rows[TEN_FACTORS]))
         scale = self.season_scale(seasons)
         base = float(np.ravel(explainer.expected_value)[0])
