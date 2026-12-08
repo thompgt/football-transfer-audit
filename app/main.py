@@ -1,0 +1,155 @@
+"""App shell: header, navigation, colour-scheme toggle and page container."""
+
+from __future__ import annotations
+
+import os
+import threading
+
+import dash
+import dash_mantine_components as dmc
+from dash import Input, Output, State, clientside_callback, dcc
+
+from app import REPO_ROOT
+from app.components import icon
+from app.theme import MANTINE_THEME
+
+# dash-mantine-components v3 is built on Mantine 8, which needs React 19.
+dash._dash_renderer._set_react_version("19.2.4")
+
+app = dash.Dash(
+    __name__,
+    use_pages=True,
+    pages_folder=str(REPO_ROOT / "app" / "pages"),
+    assets_folder=str(REPO_ROOT / "app" / "assets"),
+    title="Transfer Fee Fairness Audit",
+    suppress_callback_exceptions=True,
+)
+server = app.server  # for gunicorn / waitress: ``app.main:server``
+
+NAV_SECTIONS = ["Audit", "Model", "About"]
+
+
+def _nav() -> list:
+    pages = sorted(dash.page_registry.values(), key=lambda p: p.get("order", 99))
+    children = []
+    for section_name in NAV_SECTIONS:
+        links = [
+            dmc.NavLink(
+                label=p["name"],
+                description=p.get("nav_hint"),
+                href=p["relative_path"],
+                leftSection=icon(p.get("icon", "tabler:point"), 20),
+                active="exact",
+                variant="light",
+                style={"borderRadius": "var(--mantine-radius-md)"},
+            )
+            for p in pages
+            if p.get("section") == section_name
+        ]
+        if links:
+            children.append(dmc.Text(section_name, size="xs", fw=700, c="dimmed", tt="uppercase",
+                                     mt="md", mb=4, px="sm"))
+            children.extend(links)
+    return children
+
+
+header = dmc.AppShellHeader(
+    dmc.Group(
+        [
+            dmc.Group(
+                [
+                    dmc.Burger(id="burger", size="sm", hiddenFrom="sm", opened=False),
+                    dmc.ThemeIcon(icon("tabler:scale", 22), size=36, radius="md", variant="gradient",
+                                  gradient={"from": "blue", "to": "cyan", "deg": 135}),
+                    dmc.Stack(
+                        [
+                            dmc.Text("Transfer Fee Fairness Audit", fw=700, size="md", lh=1.1),
+                            dmc.Text("Is the model accurate in the same way for everyone?",
+                                     size="xs", c="dimmed", visibleFrom="sm"),
+                        ],
+                        gap=0,
+                    ),
+                ],
+                gap="sm",
+                wrap="nowrap",
+            ),
+            dmc.Group(
+                [
+                    dmc.Tooltip(
+                        dmc.Badge("Research use only", color="gray", variant="outline",
+                                  leftSection=icon("tabler:flask", 12), visibleFrom="sm"),
+                        label="Built on scraped Transfermarkt / FIFA data. See the model card.",
+                    ),
+                    dmc.Tooltip(
+                        dmc.ActionIcon(icon("tabler:moon-stars", 18), id="scheme-toggle", variant="default",
+                                       size="lg", radius="md", **{"aria-label": "Toggle dark mode"}),
+                        label="Toggle light / dark",
+                    ),
+                ],
+                gap="sm",
+            ),
+        ],
+        justify="space-between",
+        h="100%",
+        px="md",
+    )
+)
+
+navbar = dmc.AppShellNavbar(dmc.ScrollArea(_nav(), type="scroll"), p="sm")
+
+app.layout = dmc.MantineProvider(
+    id="mantine-provider",
+    theme=MANTINE_THEME,
+    forceColorScheme="light",
+    children=[
+        dcc.Store(id="color-scheme", storage_type="local", data="light"),
+        dmc.AppShell(
+            [
+                header,
+                navbar,
+                dmc.AppShellMain(dmc.Container(dash.page_container, size="xl", px={"base": 0, "sm": "md"})),
+            ],
+            id="appshell",
+            header={"height": 64},
+            navbar={"width": 280, "breakpoint": "sm", "collapsed": {"mobile": True}},
+            padding="lg",
+        ),
+    ],
+)
+
+
+clientside_callback(
+    """(n, scheme) => (n ? (scheme === 'dark' ? 'light' : 'dark') : (scheme || 'light'))""",
+    Output("color-scheme", "data"),
+    Input("scheme-toggle", "n_clicks"),
+    State("color-scheme", "data"),
+)
+
+clientside_callback(
+    """(scheme) => scheme || 'light'""",
+    Output("mantine-provider", "forceColorScheme"),
+    Input("color-scheme", "data"),
+)
+
+clientside_callback(
+    """(opened, navbar) => ({...navbar, collapsed: {mobile: !opened}})""",
+    Output("appshell", "navbar"),
+    Input("burger", "opened"),
+    State("appshell", "navbar"),
+)
+
+
+def _warm_model() -> None:
+    """Fit or load the explorer in the background so model pages open fast."""
+    from app.data import explorer
+
+    explorer()
+
+
+def run() -> None:
+    threading.Thread(target=_warm_model, daemon=True).start()
+    app.run(
+        host=os.environ.get("HOST", "127.0.0.1"),
+        port=int(os.environ.get("PORT", "8050")),
+        debug=os.environ.get("DASH_DEBUG", "0") == "1",
+    )
