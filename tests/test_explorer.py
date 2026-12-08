@@ -1,0 +1,67 @@
+"""The UI's model layer must reproduce the audit, not a variant of it."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from fta.explorer import Explorer, fit_explorer
+from fta.features import TEN_FACTORS
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _row(**overrides):
+    base = {f: 1.0 for f in TEN_FACTORS}
+    base.update({"League_to": "Premier League"})
+    base.update(overrides)
+    return pd.Series(base)
+
+
+def test_nationality_counterfactual_only_touches_nationality_features():
+    row = _row(Passport_Premium=0.0, Home_Nation_Transfer=0.0, Ability_Overall=82.0)
+    cf = Explorer.nationality_features(row, "England")
+    assert cf["Passport_Premium"] == 1.0
+    assert cf["Home_Nation_Transfer"] == 1.0  # Premier League -> England
+    unchanged = [f for f in TEN_FACTORS if f not in {"Passport_Premium", "Home_Nation_Transfer"}]
+    assert (cf[unchanged] == row[unchanged].astype(float)).all()
+
+
+def test_nationality_counterfactual_outside_top_nations():
+    row = _row(Passport_Premium=1.0, Home_Nation_Transfer=1.0)
+    cf = Explorer.nationality_features(row, "Ghana")
+    assert cf["Passport_Premium"] == 0.0
+    assert cf["Home_Nation_Transfer"] == 0.0
+
+
+@pytest.fixture(scope="module")
+def explorer():
+    return fit_explorer()
+
+
+def test_explorer_matches_committed_scorecard(explorer):
+    card = json.loads((REPO_ROOT / "results" / "scorecard.json").read_text(encoding="utf-8"))
+    committed = next(m for m in card["models"] if m["model"] == "rf_season_deflated")
+    y = explorer.df.loc[explorer.split.test_idx, "Transfer_fee_in_mln"].to_numpy()
+    mae = float(np.mean(np.abs(explorer.holdout_pred - y)))
+    assert mae == pytest.approx(committed["mae"], rel=1e-9)
+
+
+def test_intervals_bracket_the_point_and_never_go_negative(explorer):
+    idx = explorer.split.test_idx
+    point, low, high = explorer.predict_interval(explorer.X.loc[idx], explorer.df.loc[idx, "Season_transferred"])
+    assert (low >= 0).all()
+    assert (low <= point).all() and (point <= high).all()
+    assert 0.0 <= explorer.holdout_coverage <= 1.0
+
+
+def test_shap_contributions_are_additive_in_euros(explorer):
+    idx = explorer.split.test_idx[:5]
+    seasons = explorer.df.loc[idx, "Season_transferred"]
+    contribs, base = explorer.shap_contributions(explorer.X.loc[idx], seasons)
+    np.testing.assert_allclose(contribs.sum(axis=1).to_numpy() + base,
+                               explorer.predict(explorer.X.loc[idx], seasons), rtol=1e-6)

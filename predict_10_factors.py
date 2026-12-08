@@ -48,15 +48,8 @@ REPO_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
 from fta import config  # noqa: E402
-from fta.data import load_fifa, load_transfers  # noqa: E402
-from fta.features import (  # noqa: E402
-    TEN_FACTORS,
-    FoldSafeAggregates,
-    build_ten_factors,
-    temporal_split,
-)
-from fta.matching import strict_join  # noqa: E402
-from fta.regions import to_region  # noqa: E402
+from fta.explorer import build_dataset  # noqa: E402
+from fta.features import TEN_FACTORS  # noqa: E402
 
 PLOTS = REPO_ROOT / "plots"
 
@@ -114,31 +107,6 @@ class ScenarioNotFound(LookupError):
     Pogba" that explains whoever happened to sort first is worse than no plot:
     it is a wrong figure that looks right, and this repository shipped several.
     """
-
-
-def build_dataset():
-    """Join, split, and engineer features without leaking the holdout season."""
-    transfers = load_transfers()
-    fifa = load_fifa()
-
-    seasons = list(config.TRAIN_SEASONS) + [config.HOLDOUT_SEASON]
-    transfers = transfers[transfers["Season_transferred"].isin(seasons)].copy()
-    transfers = transfers.dropna(subset=["Transfer_fee", "Name"])
-    transfers = transfers[transfers["Age"] > 0]
-    transfers["Transfer_fee_in_mln"] = transfers["Transfer_fee"] / 1e6
-    transfers = transfers.reset_index(drop=True)
-
-    matched = strict_join(transfers, fifa)
-    matched["Region"] = matched["Nationality"].map(to_region)
-    df = matched[matched["match_tier"] != "unmatched"].reset_index(drop=True)
-
-    split = temporal_split(df["Season_transferred"])
-    agg = FoldSafeAggregates().fit(df.loc[split.train_idx])
-    df = build_ten_factors(agg.transform(df))
-
-    X = df[TEN_FACTORS].astype(float)
-    X = X.fillna(X.loc[split.train_idx].median())
-    return df, X, split, agg
 
 
 def find_scenario_row(df: pd.DataFrame, spec: dict) -> pd.Series:
