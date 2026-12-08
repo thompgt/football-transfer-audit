@@ -10,11 +10,11 @@ from dash import Input, Output, callback
 from app import data
 from app.components import callout, data_table, fmt_meur, graph, page_header, section
 from app.theme import style_figure, tokens
+from fta import config
 from fta.pipeline import FEATURE_NOTES
 
 dash.register_page(__name__, path="/proxy-leakage", name="Proxy leakage", order=4, section="Audit",
                    icon="tabler:route", nav_hint="Where nationality can sneak in")
-
 
 
 def layout(**_):
@@ -39,8 +39,11 @@ def layout(**_):
                 dmc.Text(
                     f"Baseline largest gap among adequately sized regions: {fmt_meur(baseline)} "
                     "(measured on the raw-fee model, as in scripts/run_audit.py). "
-                    f"Largest reduction: {top['feature']} ({fmt_meur(top['gap_removed'], True, 3)}). "
-                    "All of these effects are small because the baseline gap itself is small."
+                    f"Largest reduction: {top['feature']} ({fmt_meur(top['gap_removed'], True, 3)}, "
+                    f"{top['gap_removed'] / baseline:.0%} of the gap). "
+                    + ("All of these effects are small because the baseline gap itself is small."
+                       if baseline < config.AUDIT_CONFIG["thresholds"]["bias_gap"] else
+                       "The baseline gap is above the audit threshold, so which inputs carry it matters.")
                 ),
             ],
             gap=6,

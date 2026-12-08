@@ -77,7 +77,7 @@ PLAYBOOK = [
     ("Counterfactual", "Shadow model swap", "tabler:ghost-2",
      "Region-aware forest: what would origin alone be worth?", "Shadow tab"),
     ("Counterfactual", "Nationality flip", "tabler:arrows-exchange",
-     "Change only the passport inputs of one transfer", "Counterfactual"),
+     "Change only the nationality inputs of one transfer", "Counterfactual"),
     ("Explainability", "SHAP, LIME, PDP / ICE", "tabler:chart-bar",
      "Additive attributions, local surrogates, response curves", "SHAP tab · Explore"),
 ]
@@ -299,9 +299,15 @@ def _frontier_note(models: list[dict]):
     worst = max(models, key=lambda m: m["max_gap"])
     text = (f"Largest regional gaps run from {fmt_meur(min(gaps), digits=3)} to {fmt_meur(max(gaps), digits=3)} "
             f"across {len(models)} variants; verdicts: {', '.join(sorted(statuses))}. ")
-    if "FAIL" not in statuses:
+    if "FAIL" not in statuses and primary["status"] == "PASS":
         text += ("No variant produces a FAIL: the primary model has no supported disparity to fix, and no "
                  "intervention creates one whose interval excludes the global mean. ")
+    elif "FAIL" not in statuses:
+        fixed = [MODEL_NAMES.get(m["model"], m["model"]) for m in models if m["status"] == "PASS"]
+        text += (f"The primary model is {primary['status']}: its gap of {fmt_meur(primary['max_gap'], digits=2)} "
+                 "is over the threshold but not distinguishable from noise. "
+                 + (f"Only {' and '.join(fixed)} bring{'s' if len(fixed) == 1 else ''} the gap under the "
+                    "threshold. " if fixed else "No intervention brings the gap under the threshold. "))
     if worse:
         text += (f"{len(worse)} of the interventions make the primary's gap larger, the worst being "
                  f"{MODEL_NAMES.get(worst['model'], worst['model'])} ({fmt_meur(worst['max_gap'], digits=3)}, "
@@ -519,13 +525,17 @@ def _hierarchy_note(tech: dict, models: dict):
     prim, b, h = (models[k]["max_gap"] for k in ("rf_season_deflated", "residual_balancer", "hierarchical"))
     text = (f"The largest balancer shift is {fmt_meur(bal[big], True)} for {big}, learned from "
             f"{n_train.get(big, '?')} training transfers. ")
+    both_shrink = b < prim and h < prim
     text += (f"Against the primary's holdout gap of {fmt_meur(prim, digits=3)}, the balancer ends at "
              f"{fmt_meur(b, digits=3)} and the hierarchical model at {fmt_meur(h, digits=3)}: "
-             + ("both widen it, because the 2018 errors do not repeat the 2015-17 offsets they correct for. "
+             + ("both shrink it, so the 2015-17 offsets did carry over to 2018 this time. One season is "
+                "thin evidence that they will again. "
+                if both_shrink else
+                "both widen it, because the 2018 errors do not repeat the 2015-17 offsets they correct for. "
                 if b > prim and h > prim else "the corrections do not reliably shrink it. "))
     text += ("Both methods also use region at prediction time, which is explicit disparate treatment: a legal "
              "question before it is a statistical one.")
-    return callout("Corrections chase noise", text, "warn")
+    return callout("Corrections work here, at a price" if both_shrink else "Corrections chase noise", text, "warn")
 
 
 # ------------------------------------------------------------------- simpson
@@ -675,15 +685,16 @@ def _calibration_note(cal: list[dict], groups: list[str]):
     top = max(c["bin"] for c in cal)
     low = [gap("All", b) for b in (0, 1)]
     text = (f"Overall, the cheapest two quintiles are over-priced by {min(low):.1f}-{max(low):.1f} M€ while the top "
-            f"quintile is off by {gap('All', top):+.1f} M€: the over-prediction behind the scorecard's global mean "
-            "residual sits in modest transfers. ")
+            f"quintile is off by {gap('All', top):+.1f} M€: a forest's pull toward the middle, which over-prices "
+            "modest transfers and under-prices the biggest. ")
     others = [g for g in groups if g != "All"]
     if others:
         worst = max(others, key=lambda g: gap(g, 0) + gap(g, 1))
         text += (f"{worst}'s curve runs furthest above the diagonal in Q1-Q2 "
-                 f"({gap(worst, 0):+.1f} / {gap(worst, 1):+.1f} M€), which is the small regional gap the "
-                 "Regional disparity page shows with an interval that does not separate it from noise.")
-    return callout("Where the global over-prediction comes from", text, "info")
+                 f"({gap(worst, 0):+.1f} / {gap(worst, 1):+.1f} M€). Compare that with its overall mean residual "
+                 "on the Regional disparity page: a region can be over-priced in cheap deals and under-priced in "
+                 "expensive ones, which is what the Simpson tab checks.")
+    return callout("Where the model's errors sit", text, "info")
 
 
 # ----------------------------------------------------------------- conformal

@@ -25,6 +25,17 @@ dash.register_page(__name__, path="/", name="Scorecard", order=1, section="Audit
 MODEL_LABELS = {
     "rf_season_deflated": "Random Forest · season-deflated fee (primary)",
     "rf_raw_fee": "Random Forest · raw fee",
+    "rf_ten_factors_deflated": "Random Forest · original ten factors (comparison)",
+}
+
+VERDICT_MEANING = {
+    "PASS": "A PASS here means no disparity was detected at this sample size. It does not mean the "
+            "model is proven fair.",
+    "UNDETERMINED": "UNDETERMINED means a group's point estimate breaches a threshold but its interval "
+                    "still contains the global mean: the gap may be real, and this sample cannot tell. "
+                    "It is not a pass.",
+    "FAIL": "A FAIL means an adequately-powered group's interval excludes the global mean by more "
+            "than the threshold.",
 }
 
 
@@ -110,15 +121,14 @@ def layout(**_):
         dmc.Stack(
             [
                 dmc.Text(
-                    f"The model overpredicts across the board (global mean residual "
-                    f"{fmt_meur(global_res, signed=True)}). That is a calibration problem, not a "
-                    "fairness one, so each region is compared with the global mean, not with zero."
+                    f"The global mean residual is {fmt_meur(global_res, signed=True)}. Any error the "
+                    "model makes for everyone is a calibration problem, not a fairness one, so each "
+                    "region is compared with the global mean, not with zero."
                 ),
                 dmc.Text(
                     f"Only {len(conclusive)} region(s) "
                     f"({', '.join(r['group'] for r in conclusive) or 'none'}) have enough held-out "
-                    "transfers to support a claim. A PASS here means no disparity was detected at this "
-                    "sample size. It does not mean the model is proven fair.", ),
+                    "transfers to support a claim. " + VERDICT_MEANING.get(card["verdict"], ""), ),
                 dmc.Text("The well-evidenced problems are in the data joins. See Join bias."),
             ],
             gap=6,
@@ -128,7 +138,7 @@ def layout(**_):
 
     models = section(
         "Model comparison",
-        "Both variants are scored on the same held-out season and the same groups.",
+        "Every model is scored on the same held-out season and the same groups.",
         data_table(
             ["Model", "MAE", "RMSE", "R²", "Max residual gap", "Max MAE ratio", "Verdict"],
             [

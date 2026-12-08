@@ -64,7 +64,7 @@ def layout(**_):
             section("Intended use", None, _bullets([
                 "Teaching and research on how to audit a regression model for group disparities.",
                 "Exploring how data joins, sample size and uncertainty shape a fairness conclusion.",
-                "A worked example of reporting a PASS honestly: what was tested and what could not be.",
+                "A worked example of reporting a fairness verdict honestly: what was tested and what could not be.",
             ], "tabler:check", "teal")),
             section("Not for", None, _bullets([
                 "Valuing real players, negotiating fees, or any scouting or recruitment decision.",
