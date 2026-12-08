@@ -149,8 +149,12 @@ def _warm_model() -> None:
     import lime.lime_tabular  # noqa: F401  (first import takes a couple of seconds)
 
 
+# Warm on import so it also happens under a WSGI server (``waitress-serve app.main:server``).
+threading.Thread(target=_warm_model, daemon=True).start()
+
+
 def run() -> None:
-    threading.Thread(target=_warm_model, daemon=True).start()
+    """Development server. For production use ``waitress-serve --port=8050 app.main:server``."""
     app.run(
         host=os.environ.get("HOST", "127.0.0.1"),
         port=int(os.environ.get("PORT", "8050")),
