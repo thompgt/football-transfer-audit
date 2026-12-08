@@ -75,3 +75,27 @@ def test_stratified_split_mixes_holdout_season_into_training():
     assert out["temporal"]["holdout_rows_in_train"] == 0
     assert out["stratified"]["holdout_rows_in_train"] > 0
     assert set(out["temporal"]["test_seasons"]) == {2018}
+
+
+def test_point_estimate_verdict_counts_small_groups_the_audit_rule_ignores():
+    from fta.impact import point_estimate_verdict
+
+    # A 6-row group off by 3 M€: reportable, so the point-estimate rule fails
+    # the model on it, while the audit rule (n >= 30) would not count it.
+    y = np.zeros(66)
+    pred = np.concatenate([np.zeros(60), np.full(6, 3.0)])
+    regions = np.array(["A"] * 60 + ["B"] * 6)
+    out = point_estimate_verdict(y, pred, regions)
+    assert out["status"] == "FAIL"
+    assert out["worst_group"] == "B"
+    assert out["groups_counted"] == 2
+
+
+def test_stratified_indices_partition_rows():
+    from fta.techniques import stratified_indices
+
+    rng = np.random.default_rng(1)
+    regions = rng.choice(["A", "B"], size=200)
+    tr, te = stratified_indices(regions, rng.lognormal(2, 1, size=200))
+    assert len(tr) + len(te) == 200
+    assert not set(tr) & set(te)

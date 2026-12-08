@@ -129,6 +129,27 @@ def reweighting_summary(regions_train, weights, regions_test) -> dict:
     }
 
 
+def _stratified_split(regions, y, test_size: float = 0.30):
+    regions = pd.Series(regions).reset_index(drop=True)
+    bands = fee_bands(pd.Series(y).reset_index(drop=True))
+    key = regions.astype(str) + " | " + bands.astype(str)
+    # Cells with fewer than 2 rows cannot be stratified: pool them, and if the
+    # pool itself is a singleton, merge it into the largest cell.
+    counts = key.map(key.value_counts())
+    strat = key.where(counts >= 2, "pooled rare cells")
+    if (strat == "pooled rare cells").sum() == 1:
+        strat = strat.replace("pooled rare cells", strat.value_counts().index[0])
+    tr, te = train_test_split(np.arange(len(regions)), test_size=test_size,
+                              random_state=config.RANDOM_SEED, stratify=strat)
+    return tr, te, int((counts < 2).sum())
+
+
+def stratified_indices(regions, y, test_size: float = 0.30):
+    """Positional train / test indices of the notebook's Region x fee-band random split."""
+    tr, te, _ = _stratified_split(regions, y, test_size)
+    return tr, te
+
+
 def stratified_split_diagnostic(regions, y, seasons, test_size: float = 0.30) -> dict:
     """What the notebook's Region x fee-band stratified random split does.
 
@@ -139,18 +160,8 @@ def stratified_split_diagnostic(regions, y, seasons, test_size: float = 0.30) ->
     """
     regions = pd.Series(regions).reset_index(drop=True)
     seasons = pd.Series(seasons).reset_index(drop=True)
-    bands = fee_bands(pd.Series(y).reset_index(drop=True))
-    key = regions.astype(str) + " | " + bands.astype(str)
-    # Cells with fewer than 2 rows cannot be stratified: pool them, and if the
-    # pool itself is a singleton, merge it into the largest cell.
-    counts = key.map(key.value_counts())
-    strat = key.where(counts >= 2, "pooled rare cells")
-    if (strat == "pooled rare cells").sum() == 1:
-        strat = strat.replace("pooled rare cells", strat.value_counts().index[0])
-    n_pooled = int((counts < 2).sum())
+    tr, te, n_pooled = _stratified_split(regions, y, test_size)
     used = "Region x fee band" + (f" ({n_pooled} rows in singleton cells pooled)" if n_pooled else "")
-    tr, te = train_test_split(np.arange(len(regions)), test_size=test_size,
-                              random_state=config.RANDOM_SEED, stratify=strat)
     holdout = config.HOLDOUT_SEASON
 
     def season_mix(idx):

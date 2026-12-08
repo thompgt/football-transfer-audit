@@ -43,6 +43,7 @@ from fta.fairness import (  # noqa: E402
     group_residual_table,
     permutation_proxy_leakage,
 )
+from fta.impact import run_impact  # noqa: E402
 from fta.matching import ambiguity_rate_by, attrition_table  # noqa: E402
 from fta.pipeline import build_dataset, join_scope  # noqa: E402
 from fta.techniques import run_all as run_techniques  # noqa: E402
@@ -218,9 +219,17 @@ def main() -> int:
     # ------------------------------------------------- notebook techniques
     print("\nFairness techniques (reweighting, hierarchical, balancer, Simpson, conformal, shadow)...")
     techniques = run_techniques(featured, X, split, agg)
-    _dump(RESULTS / "techniques.json", techniques)
     for m in techniques["models"]:
         print(f"  {m['model']:26s} RMSE {m['rmse']:6.2f}  max gap {m['max_gap']:.3f}  {m['status']}")
+
+    # What each technique changed: the model with it against the model without it.
+    print("\nTechnique impact (without -> with, on the same scorecard)...")
+    techniques["impact"] = run_impact(featured, X, split, agg, X_ten, techniques)
+    for slug, p in techniques["impact"]["pairs"].items():
+        w, o = p["without"], p["with"]
+        print(f"  {slug:26s} RMSE {w['rmse']:6.2f} -> {o['rmse']:6.2f}  "
+              f"max gap {w['max_gap']:.3f} -> {o['max_gap']:.3f}  {w['status']} -> {o['status']}")
+    _dump(RESULTS / "techniques.json", techniques)
 
     _dump(
         RESULTS / "run_metadata.json",

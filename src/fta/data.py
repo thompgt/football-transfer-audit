@@ -51,7 +51,8 @@ def load_transfers(path: Path = TRANSFERS_ZIP) -> pd.DataFrame:
     return df
 
 
-def load_fifa(years=(2015, 2016, 2017, 2018, 2019), path: Path = RATINGS_ZIP) -> pd.DataFrame:
+def load_fifa(years=(2015, 2016, 2017, 2018, 2019), path: Path = RATINGS_ZIP,
+              edition_offset: int | None = None) -> pd.DataFrame:
     """Load FIFA editions, tagged with the edition year.
 
     ``Season`` on the returned frame is the *transfer season the edition may
@@ -64,8 +65,11 @@ def load_fifa(years=(2015, 2016, 2017, 2018, 2019), path: Path = RATINGS_ZIP) ->
     FIFA 16, a snapshot taken *after* the move: the FIFA club was the buying
     club for 40% of full-name matches and the selling club for 5%, and the
     contract field was the new deal (median 4 years left) rather than the one
-    being bought out (median 2). See ``fta.config.FIFA_EDITION_OFFSET``.
+    being bought out (median 2). See ``fta.config.FIFA_EDITION_OFFSET``;
+    ``edition_offset`` overrides it, only so ``fta.impact`` can rebuild the
+    leaky join as a comparison.
     """
+    offset = config.FIFA_EDITION_OFFSET if edition_offset is None else edition_offset
     frames = []
     with zipfile.ZipFile(path) as zf:
         names = set(zf.namelist())
@@ -88,7 +92,7 @@ def load_fifa(years=(2015, 2016, 2017, 2018, 2019), path: Path = RATINGS_ZIP) ->
             df["fifa_edition"] = year
             # FIFA edition Y is released in autumn Y-1: the last snapshot taken
             # strictly before the summer window that opens season Y.
-            df["Season"] = year + config.FIFA_EDITION_OFFSET
+            df["Season"] = year + offset
             frames.append(df)
 
     fifa = pd.concat(frames, ignore_index=True)

@@ -119,15 +119,20 @@ class Joined:
     matched: pd.DataFrame  # every in-scope row, with ``match_tier`` (incl. "unmatched")
 
 
-def join_scope(seasons=None) -> Joined:
-    """Load and strictly join the in-scope seasons to their pre-window FIFA edition."""
+def join_scope(seasons=None, edition_offset: int | None = None) -> Joined:
+    """Load and strictly join the in-scope seasons to their pre-window FIFA edition.
+
+    ``edition_offset`` defaults to ``config.FIFA_EDITION_OFFSET``; -1 rebuilds the
+    old post-move join, used only as the "without" case in ``fta.impact``.
+    """
+    offset = config.FIFA_EDITION_OFFSET if edition_offset is None else edition_offset
     seasons = list(seasons or (*config.TRAIN_SEASONS, config.HOLDOUT_SEASON))
     history = prepare_history(load_transfers())
     scope = history[history["Season_transferred"].isin(seasons)]
     scope = scope.dropna(subset=["Name"])
     scope = scope[scope["Age"] > 0].reset_index(drop=True)
 
-    fifa = load_fifa(years=tuple(sorted({s - config.FIFA_EDITION_OFFSET for s in seasons})))
+    fifa = load_fifa(years=tuple(sorted({s - offset for s in seasons})), edition_offset=offset)
     matched = strict_join(scope, fifa)
     matched["Region"] = matched["Nationality"].map(to_region)
     return Joined(history, scope, fifa, matched)
