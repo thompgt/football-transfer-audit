@@ -16,6 +16,9 @@ Outputs (all JSON/CSV, all regenerated from scratch):
     results/scorecard.json       - the computed audit verdict
     results/attrition.csv        - join match rate by league / region / season
     results/ambiguity.csv        - surname-collision rate by region
+    results/proxy_leakage.csv    - permutation test for proxy features
+    results/techniques.json      - the notebook's fairness techniques, rebuilt
+                                   on this pipeline (fta.techniques)
     results/run_metadata.json    - inputs, seeds, package versions
 """
 
@@ -49,6 +52,7 @@ from fta.features import (  # noqa: E402
 )
 from fta.matching import ambiguity_rate_by, attrition_table, strict_join  # noqa: E402
 from fta.regions import to_region  # noqa: E402
+from fta.techniques import run_all as run_techniques  # noqa: E402
 
 RESULTS = REPO_ROOT / "results"
 
@@ -232,6 +236,13 @@ def main() -> int:
     leak = permutation_proxy_leakage(rf_raw, X_test, y_test_raw, regions_test, n_repeats=5)
     leak.to_csv(RESULTS / "proxy_leakage.csv", index=False)
     print(leak.head(10).to_string(index=False))
+
+    # ------------------------------------------------- notebook techniques
+    print("\nFairness techniques (reweighting, hierarchical, balancer, Simpson, conformal, shadow)...")
+    techniques = run_techniques(featured, X, split, agg)
+    _dump(RESULTS / "techniques.json", techniques)
+    for m in techniques["models"]:
+        print(f"  {m['model']:26s} RMSE {m['rmse']:6.2f}  max gap {m['max_gap']:.3f}  {m['status']}")
 
     _dump(
         RESULTS / "run_metadata.json",
