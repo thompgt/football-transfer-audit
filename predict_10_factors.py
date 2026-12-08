@@ -48,15 +48,15 @@ REPO_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
 from fta import config  # noqa: E402
-from fta.pipeline import build_dataset  # noqa: E402
 from fta.features import TEN_FACTORS  # noqa: E402
+from fta.pipeline import build_dataset  # noqa: E402
 
 PLOTS = REPO_ROOT / "plots"
 
 FEATURE_NOTES = [
     ("Contract_Duration", "Years left on contract at the move. Long contracts remove the seller's urgency."),
     ("Age_Feature", "Player age at the move."),
-    ("Financial_Strength", "3-year rolling median fee of the buying league, fitted on training seasons only."),
+    ("Financial_Strength", "Buying league's prior-3-season median fee vs the market, shrunk; earlier seasons only."),
     ("Ability_Overall", "FIFA overall rating from the edition released before the window."),
     ("Ability_Potential", "FIFA potential rating, same edition."),
     ("xG_Proxy", "Finishing + Positioning. A proxy, not a measured xG."),
@@ -68,10 +68,13 @@ FEATURE_NOTES = [
 
 SCENARIOS = [
     {
-        "label": "Young Brazilian Talent",
-        "player_name": "Richarlison",
-        "season": 2017,
-        "desc": "Young prospect moving from Brazil to the Premier League (Fluminense to Watford).",
+        # Was Richarlison (Fluminense to Watford, 2017). With the FIFA edition
+        # leak fixed he has no pre-move rating: FIFA 17 does not carry
+        # Fluminense, so the join rightly drops him.
+        "label": "Young South American Talent",
+        "player_name": "Lautaro Martínez",
+        "season": 2018,
+        "desc": "Young prospect moving from Argentina to Serie A (Racing Club to Inter).",
     },
     {
         "label": "English Domestic Move",
