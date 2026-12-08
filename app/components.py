@@ -62,6 +62,7 @@ _VERDICTS = {
     "PASS": ("teal", "tabler:circle-check", "PASS"),
     "FAIL": ("red", "tabler:alert-octagon", "FAIL"),
     "INCONCLUSIVE": ("yellow", "tabler:help-circle", "INCONCLUSIVE"),
+    "UNDETERMINED": ("yellow", "tabler:help-hexagon", "UNDETERMINED"),
 }
 
 

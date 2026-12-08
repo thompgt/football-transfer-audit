@@ -46,6 +46,12 @@ def run_metadata() -> dict:
 
 
 @lru_cache(maxsize=1)
+def techniques() -> dict:
+    """The notebook's fairness techniques rebuilt on the audit pipeline (``fta.techniques``)."""
+    return _read_json("techniques.json")
+
+
+@lru_cache(maxsize=1)
 def ambiguity() -> pd.DataFrame:
     return _read_csv("ambiguity.csv")
 
