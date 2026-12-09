@@ -88,14 +88,30 @@ def test_group_residual_table_reports_every_group_with_a_verdict():
     assert table["residual_ci_low"].notna().all()
 
 
-def test_residual_significance_is_measured_against_the_global_mean_not_zero():
+def test_residual_significance_is_a_gap_to_the_rest_not_to_zero():
     """A model with a uniform offset must not flag every group as biased."""
     rng = np.random.default_rng(3)
     groups = ["A"] * 100 + ["B"] * 100
     y_true = rng.normal(20, 5, 200)
     y_pred = y_true + 5.0  # every prediction 5M high, identically
     table = group_residual_table(y_true, y_pred, groups)
-    assert not table["residual_ci_excludes_global"].any()
+    assert not table["gap_significant"].any()
+    assert (table["residual_gap"].abs() < 2.0).all()
+
+
+def test_gap_is_measured_against_the_rest_not_a_mean_the_group_dominates():
+    # Big group B is unbiased; small group A is 4 M€ under. Against the global
+    # mean (which B dominates) A's gap shrinks; against the rest it is ~ -4.
+    rng = np.random.default_rng(4)
+    groups = np.array(["A"] * 40 + ["B"] * 160)
+    y_true = rng.normal(20, 1, 200)
+    y_pred = y_true + rng.normal(0, 1, 200)
+    y_pred[groups == "A"] -= 4.0
+    table = group_residual_table(y_true, y_pred, groups).set_index("group")
+    assert table.loc["A", "residual_gap"] == pytest.approx(-4.0, abs=0.6)
+    assert table.loc["A", "gap_significant"]
+    # Two counted groups -> Bonferroni-adjusted 97.5% intervals.
+    assert table.loc["A", "gap_ci_level"] == pytest.approx(0.975)
 
 
 def test_scorecard_is_computed_not_transcribed():

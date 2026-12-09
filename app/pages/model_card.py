@@ -43,17 +43,17 @@ def layout(**_):
                 ["Type", "Random Forest regressor, 300 trees (scikit-learn)"],
                 ["Target", "Transfer fee in M€, divided by that season's median fee in training; "
                            "converted back for display"],
-                ["Inputs", "Ten factors: contract length, age, buying-league strength, FIFA overall and "
-                           "potential, two attacking proxies, top-10 nationality flag, position, "
-                           "home-nation move"],
+                ["Inputs", f"{len(ex.features)} features, chosen by cross-validation inside the training "
+                           f"seasons: {', '.join(ex.features)}. FIFA data from the edition released before "
+                           "the window; league and club strength from strictly earlier seasons"],
                 ["Training data", f"{meta['n_train']} matched transfers, seasons "
                                   f"{', '.join(map(str, cfg['train_seasons']))}"],
                 ["Evaluation", f"{meta['n_test']} matched transfers from the {cfg['holdout_season']} season, "
                                "never seen in training"],
                 ["Holdout accuracy", f"MAE {fmt_meur(primary['mae'])} · RMSE {fmt_meur(primary['rmse'])} · "
                                      f"R² {primary['r2']:.2f}"],
-                ["Prediction interval", f"{int(ex.interval_level * 100)}% split-conformal, from out-of-bag "
-                                        f"residuals. Holdout coverage {fmt_pct(ex.holdout_coverage)}"],
+                ["Prediction interval", f"{int(ex.interval_level * 100)}% split-conformal on relative "
+                                        "out-of-bag errors (width scales with the fee). Holdout coverage {fmt_pct(ex.holdout_coverage)}"],
                 ["Fairness verdict", f"{card['verdict']}: {primary['basis']}"],
             ],
         ),
@@ -64,7 +64,7 @@ def layout(**_):
             section("Intended use", None, _bullets([
                 "Teaching and research on how to audit a regression model for group disparities.",
                 "Exploring how data joins, sample size and uncertainty shape a fairness conclusion.",
-                "A worked example of reporting a PASS honestly: what was tested and what could not be.",
+                "A worked example of reporting a fairness verdict honestly: what was tested and what could not be.",
             ], "tabler:check", "teal")),
             section("Not for", None, _bullets([
                 "Valuing real players, negotiating fees, or any scouting or recruitment decision.",

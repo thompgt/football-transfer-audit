@@ -264,3 +264,60 @@ body {
   margin: 0 0 0.6rem 0;
   line-height: 1.55;
 }
+
+/* ------------------------------------------------- technique impact pages */
+.pipeline-strip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.pipeline-step {
+  flex: 1 1 0;
+  min-width: 104px;
+  opacity: 0.75;
+}
+
+.pipeline-step.active {
+  opacity: 1;
+  border-width: 2px !important;
+  border-color: var(--mantine-color-pitch-6) !important;
+  box-shadow: 0 4px 14px rgba(6, 40, 20, 0.15);
+}
+
+.pipeline-arrow {
+  color: var(--mantine-color-dimmed);
+  flex: 0 0 auto;
+}
+
+.compare-tile .compare-without {
+  font-family: var(--number-font);
+  font-size: 1.35rem;
+  color: var(--mantine-color-dimmed);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+
+.compare-tile .compare-with {
+  font-family: var(--number-font);
+  font-weight: 800;
+  font-size: 1.7rem;
+  line-height: 1;
+}
+
+.card-link,
+.card-link:hover {
+  color: inherit;
+  text-decoration: none;
+}
+
+.card-link .technique-card .card-cta {
+  color: var(--mantine-color-pitch-7);
+}
+
+.technique-card .measured-line {
+  font-family: var(--number-font);
+  font-size: 0.85rem;
+}

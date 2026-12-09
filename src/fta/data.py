@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from fta import config
 from fta.matching import lastname, normalize_text
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -28,6 +29,16 @@ FIFA_COLS = [
     "attacking_crossing",
     "mentality_positioning",
     "mentality_vision",
+    # Pre-window status and physical profile, used by the extended feature set.
+    "international_reputation",
+    "wage_eur",
+    "pace",
+    "shooting",
+    "passing",
+    "dribbling",
+    "defending",
+    "physic",
+    "loaned_from",
 ]
 
 
@@ -40,14 +51,25 @@ def load_transfers(path: Path = TRANSFERS_ZIP) -> pd.DataFrame:
     return df
 
 
-def load_fifa(years=(2015, 2016, 2017, 2018, 2019), path: Path = RATINGS_ZIP) -> pd.DataFrame:
+def load_fifa(years=(2015, 2016, 2017, 2018, 2019), path: Path = RATINGS_ZIP,
+              edition_offset: int | None = None) -> pd.DataFrame:
     """Load FIFA editions, tagged with the edition year.
 
     ``Season`` on the returned frame is the *transfer season the edition may
-    legitimately describe*: FIFA 2016 ships in September 2015 and so describes
-    players as they were going into the 2015 summer window. See
-    ``fta.config.FIFA_EDITION_OFFSET`` for why this matters.
+    legitimately describe*. FIFA Y ships in September of Y-1, after that
+    summer's window has shut, and is the last snapshot before the summer
+    window that opens season Y. So FIFA 16 (Sept 2015) describes players going
+    into the 2016 summer window, i.e. ``Season == 2016``.
+
+    This used to be ``Season = Y - 1``, which matched every summer-2015 move to
+    FIFA 16, a snapshot taken *after* the move: the FIFA club was the buying
+    club for 40% of full-name matches and the selling club for 5%, and the
+    contract field was the new deal (median 4 years left) rather than the one
+    being bought out (median 2). See ``fta.config.FIFA_EDITION_OFFSET``;
+    ``edition_offset`` overrides it, only so ``fta.impact`` can rebuild the
+    leaky join as a comparison.
     """
+    offset = config.FIFA_EDITION_OFFSET if edition_offset is None else edition_offset
     frames = []
     with zipfile.ZipFile(path) as zf:
         names = set(zf.namelist())
@@ -68,9 +90,9 @@ def load_fifa(years=(2015, 2016, 2017, 2018, 2019), path: Path = RATINGS_ZIP) ->
             if nat_col:
                 df = df.rename(columns={nat_col: "Nationality"})
             df["fifa_edition"] = year
-            # FIFA edition Y is released in autumn Y-1, so it is the last
-            # snapshot taken strictly before the summer window of season Y-1.
-            df["Season"] = year - 1
+            # FIFA edition Y is released in autumn Y-1: the last snapshot taken
+            # strictly before the summer window that opens season Y.
+            df["Season"] = year + offset
             frames.append(df)
 
     fifa = pd.concat(frames, ignore_index=True)

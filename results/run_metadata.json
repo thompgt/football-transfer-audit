@@ -1,5 +1,5 @@
 {
-  "generated_utc": "2026-09-08T12:45:42+00:00",
+  "generated_utc": "2026-12-09T02:34:41+00:00",
   "python": "3.13.7",
   "packages": {
     "numpy": "2.2.6",
@@ -7,10 +7,27 @@
     "sklearn": "1.6.1"
   },
   "n_transfers_in_scope": 987,
-  "n_matched": 827,
-  "match_rate": 0.8378926038500507,
-  "n_train": 612,
-  "n_test": 215,
+  "n_matched": 776,
+  "match_rate": 0.7862208713272543,
+  "n_train": 585,
+  "n_test": 191,
+  "feature_set": "extended",
+  "features": [
+    "Contract_Duration",
+    "Age_Feature",
+    "Ability_Overall",
+    "Ability_Potential",
+    "Position_Feature",
+    "Home_Nation_Transfer",
+    "Financial_Strength",
+    "Selling_League_Strength",
+    "Buying_Club_Strength",
+    "Selling_Club_Strength",
+    "Intl_Reputation",
+    "Log_Wage",
+    "On_Loan"
+  ],
+  "fifa_edition_offset": 0,
   "audit_config": {
     "min_support": 30,
     "min_reportable": 5,

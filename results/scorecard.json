@@ -1,5 +1,5 @@
 {
-  "generated_utc": "2026-09-08T12:45:42+00:00",
+  "generated_utc": "2026-12-09T02:34:41+00:00",
   "audit_config": {
     "min_support": 30,
     "min_reportable": 5,
@@ -18,32 +18,45 @@
     "holdout_season": 2018
   },
   "primary_model": "rf_season_deflated",
-  "verdict": "PASS",
+  "verdict": "UNDETERMINED",
   "models": [
     {
       "model": "rf_raw_fee",
-      "rmse": 8.49959333796395,
-      "mae": 5.963280450312823,
-      "r2": 0.7207623414472801,
-      "max_signed_residual_gap": 0.15131127317401927,
-      "max_mae_ratio": 1.0515371777906766,
+      "rmse": 10.194363511864202,
+      "mae": 6.407687245495813,
+      "r2": 0.6086427213327248,
+      "max_signed_residual_gap": 2.4064447781299156,
+      "max_mae_ratio": 1.1605196621416023,
       "n_conclusive_groups": 2,
       "n_inconclusive_groups": 5,
-      "status": "PASS",
-      "recommendation": "No adequately-powered group breaches the residual-gap or MAE-ratio threshold.",
+      "status": "UNDETERMINED",
+      "recommendation": "Point estimates breach threshold but every breaching group's gap-to-the-rest interval contains zero - the disparity is not distinguishable from sampling noise at this sample size.",
       "basis": "2 groups at or above minimum support (n>=30)"
     },
     {
       "model": "rf_season_deflated",
-      "rmse": 8.71564991791525,
-      "mae": 6.093107061680642,
-      "r2": 0.7063856698025986,
-      "max_signed_residual_gap": 0.21510973317302695,
-      "max_mae_ratio": 1.033050043177707,
+      "rmse": 10.431321571590495,
+      "mae": 6.200293016861655,
+      "r2": 0.590237838721047,
+      "max_signed_residual_gap": 2.592792255867643,
+      "max_mae_ratio": 1.1717872062005854,
       "n_conclusive_groups": 2,
       "n_inconclusive_groups": 5,
-      "status": "PASS",
-      "recommendation": "No adequately-powered group breaches the residual-gap or MAE-ratio threshold.",
+      "status": "UNDETERMINED",
+      "recommendation": "Point estimates breach threshold but every breaching group's gap-to-the-rest interval contains zero - the disparity is not distinguishable from sampling noise at this sample size.",
+      "basis": "2 groups at or above minimum support (n>=30)"
+    },
+    {
+      "model": "rf_ten_factors_deflated",
+      "rmse": 11.014960761488364,
+      "mae": 6.9227108538760636,
+      "r2": 0.5431021725720199,
+      "max_signed_residual_gap": 3.7820159929801322,
+      "max_mae_ratio": 1.2702523852951284,
+      "n_conclusive_groups": 2,
+      "n_inconclusive_groups": 5,
+      "status": "UNDETERMINED",
+      "recommendation": "Point estimates breach threshold but every breaching group's gap-to-the-rest interval contains zero - the disparity is not distinguishable from sampling noise at this sample size.",
       "basis": "2 groups at or above minimum support (n>=30)"
     }
   ]

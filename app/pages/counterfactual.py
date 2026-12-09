@@ -27,9 +27,6 @@ from fta.features import TOP_NATIONS
 dash.register_page(__name__, path="/counterfactual", name="Counterfactual", order=6, section="Model",
                    icon="tabler:arrows-exchange", nav_hint="Change only the nationality")
 
-NATIONALITY_FEATURES = ["Passport_Premium", "Home_Nation_Transfer"]
-
-
 def _nationalities() -> list[str]:
     return sorted(data.explorer().df["Nationality"].dropna().unique().tolist())
 
@@ -43,10 +40,12 @@ def layout(**_):
                         "tabler:arrows-exchange"),
             callout(
                 "What this can and cannot show",
-                "In this model nationality reaches the prediction through two explicit inputs: the "
-                "top-10-nation flag and the home-nation-move flag. This page changes only those. It cannot "
-                "see nationality entering through correlated inputs such as the buying league or FIFA ratings "
-                "that lag outside Europe. The Proxy leakage page measures that channel.",
+                "In this model nationality reaches the prediction through one explicit input, the "
+                "home-nation-move flag, and indirectly through inputs that differ by region. The page shows two "
+                "counterfactuals: flags only (the explicit path), and flags plus wage and FIFA reputation moved "
+                "to the target region's distribution at the same within-region rank (one indirect path, under a "
+                "stated assumption). Neither touches the FIFA ability ratings. The Proxy leakage page measures "
+                "which inputs carry the regional gap.",
                 "info",
             ),
             dmc.Card(
@@ -64,8 +63,8 @@ def layout(**_):
             ),
             dcc.Loading(dmc.Box(id="cf-body"), type="dot", delay_show=300),
             section(
-                "Across the 2018 holdout: what the passport flag is worth to the model",
-                "For every held-out transfer: predicted fee with the top-10-nation flag switched on, minus "
+                "Across the 2018 holdout: what a home-nation move is worth to the model",
+                "For every held-out transfer: predicted fee with the home-nation flag switched on, minus "
                 "with it off. Everything else held fixed. Each dot is one transfer.",
                 graph("cf-population"),
             ),
@@ -85,18 +84,25 @@ def cf_body(player_id, nationality, scheme):
     season = int(row["Season_transferred"])
 
     original = ex.X.loc[[idx]]
-    cf = pd.DataFrame([ex.nationality_features(row, nationality)], index=[idx])
+    cf = pd.DataFrame([ex.nationality_features(row, nationality, ex.features)], index=[idx])
+    proxy_row, proxy_notes = ex.proxy_counterfactual(row, nationality, ex.features)
+    cf_proxy = pd.DataFrame([proxy_row], index=[idx])
     p0, lo0, hi0 = (float(v[0]) for v in ex.predict_interval(original, [season]))
     p1, lo1, hi1 = (float(v[0]) for v in ex.predict_interval(cf, [season]))
+    p2, lo2, hi2 = (float(v[0]) for v in ex.predict_interval(cf_proxy, [season]))
     delta = p1 - p0
-    changed = [f for f in NATIONALITY_FEATURES if original.iloc[0][f] != cf.iloc[0][f]]
+    flags = ex.nationality_flags()
+    changed = [f for f in flags if original.iloc[0][f] != cf.iloc[0][f]]
 
     if not changed:
         verdict = callout(
             "No input changed",
-            f"{row['Nationality']} and {nationality} give the same values for both nationality inputs "
-            f"(top-10 nation: {'yes' if nationality in TOP_NATIONS else 'no'}), so the model cannot tell "
-            "them apart. Pick a nationality on the other side of the top-10 list.",
+            f"{row['Nationality']} and {nationality} give the same value for every nationality input "
+            f"({', '.join(flags)}), so the model cannot tell them apart. The buying club plays in "
+            f"{row.get('league_country_to') or 'an unmapped country'}: pick that nationality to switch the "
+            "home-nation flag."
+            + (f" Top-10 nation: {'yes' if nationality in TOP_NATIONS else 'no'}."
+               if "Passport_Premium" in flags else ""),
             "info",
         )
     else:
@@ -112,8 +118,11 @@ def cf_body(player_id, nationality, scheme):
 
     t = tokens(scheme)
     fig = go.Figure()
-    for label, p, lo, hi, color in ((f"as {row['Nationality']}", p0, lo0, hi0, t["muted"]),
-                                    (f"as {nationality}", p1, lo1, hi1, t["primary"])):
+    traces = [(f"as {row['Nationality']}", p0, lo0, hi0, t["muted"]),
+              (f"as {nationality}, flags only", p1, lo1, hi1, t["primary"])]
+    if proxy_notes["mapped"]:
+        traces.append((f"as {nationality}, + wage & reputation", p2, lo2, hi2, t["series3"]))
+    for label, p, lo, hi, color in traces:
         fig.add_trace(go.Scatter(
             x=[p], y=[label], mode="markers", name=label,
             marker={"size": 16, "color": color, "line": {"color": t["surface"], "width": 2}},
@@ -124,7 +133,7 @@ def cf_body(player_id, nationality, scheme):
     fig.add_vline(x=float(row["Transfer_fee_in_mln"]), line_dash="dot", line_color=t["accent"], line_width=2,
                   annotation_text="actual fee", annotation_position="top",
                   annotation_font={"color": t["text_secondary"], "size": 12})
-    style_figure(fig, scheme, height=210)
+    style_figure(fig, scheme, height=150 + 40 * len(traces))
     fig.update_xaxes(title_text="Predicted fee, M€", rangemode="tozero")
     fig.update_yaxes(showgrid=False)
     fig.update_layout(showlegend=False, margin={"l": 10, "r": 20, "t": 30, "b": 45})
@@ -134,22 +143,28 @@ def cf_body(player_id, nationality, scheme):
             dmc.SimpleGrid(
                 [
                     stat_tile(f"As {row['Nationality']}", fmt_meur(p0, digits=1), "original prediction"),
-                    stat_tile(f"As {nationality}", fmt_meur(p1, digits=1), "counterfactual prediction"),
-                    stat_tile("Difference", fmt_meur(delta, signed=True), "counterfactual − original"),
+                    stat_tile(f"As {nationality}, flags only", fmt_meur(p1, digits=1),
+                              f"{fmt_meur(delta, signed=True)} vs original"),
+                    stat_tile(f"As {nationality}, + proxies", fmt_meur(p2, digits=1) if proxy_notes["mapped"] else "–",
+                              f"{fmt_meur(p2 - p0, signed=True)} vs original" if proxy_notes["mapped"]
+                              else f"not mapped: {proxy_notes['skipped']}"),
                 ],
                 cols={"base": 1, "sm": 3},
                 spacing="lg",
             ),
             verdict,
+            _proxy_note(row, nationality, proxy_notes, p0, p2),
             dmc.SimpleGrid(
                 [
                     section("Prediction with interval", None, dcc.Graph(figure=fig, config=GRAPH_CONFIG)),
                     section(
                         "Inputs that changed",
-                        "Everything else is identical.",
+                        "Everything else is identical. Proxies appear only in the re-mapped scenario.",
                         data_table(
                             ["Feature", f"As {row['Nationality']}", f"As {nationality}"],
-                            [[f, f"{original.iloc[0][f]:.0f}", f"{cf.iloc[0][f]:.0f}"] for f in NATIONALITY_FEATURES],
+                            [[f, f"{original.iloc[0][f]:.0f}", f"{cf.iloc[0][f]:.0f}"] for f in flags]
+                            + [[f"{f} (proxy, re-mapped)", f"{m['from']:.2f}", f"{m['to']:.2f}"]
+                               for f, m in proxy_notes["mapped"].items()],
                             numeric_cols={1, 2},
                         ),
                     ),
@@ -162,10 +177,26 @@ def cf_body(player_id, nationality, scheme):
     )
 
 
+def _proxy_note(row, nationality, notes, p0, p2):
+    if not notes["mapped"]:
+        return callout("Proxies not re-mapped",
+                       f"Wage and reputation stay as they are: {notes['skipped']}.", "info")
+    moves = "; ".join(f"{f} from the {m['percentile']:.0%} point of {notes['source_region']} to the same point "
+                      f"of {notes['target_region']}" for f, m in notes["mapped"].items())
+    return callout(
+        "With nationality's indirect path",
+        f"Nationality also travels through status inputs that differ by region. The third scenario moves "
+        f"{moves}, then predicts again: {fmt_meur(p2 - p0, signed=True)} against the original. This assumes "
+        "those inputs follow region at a fixed within-region rank. It is a modelled path, not a causal estimate, "
+        "and it still leaves the FIFA ratings themselves untouched.",
+        "warn" if abs(p2 - p0) > 1 else "info",
+    )
+
+
 @callback(Output("cf-population", "figure"), Input("color-scheme", "data"))
 def cf_population(scheme):
     t = tokens(scheme)
-    effect = data.explorer().passport_flip_effect()
+    effect = data.explorer().flag_flip_effect("Home_Nation_Transfer")
     counts = effect["Region"].value_counts()
     regions = counts.index.tolist()[::-1]  # largest at the top
     fig = go.Figure()

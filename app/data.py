@@ -62,6 +62,12 @@ def attrition() -> pd.DataFrame:
 
 
 @lru_cache(maxsize=1)
+def model_selection() -> pd.DataFrame:
+    """Rolling-origin CV inside the training seasons (``scripts/select_model.py``)."""
+    return _read_csv("model_selection.csv")
+
+
+@lru_cache(maxsize=1)
 def proxy_leakage() -> pd.DataFrame:
     return _read_csv("proxy_leakage.csv")
 

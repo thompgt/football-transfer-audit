@@ -1,7 +1,7 @@
 """Feature engineering, with the leakage paths closed.
 
-Three separate leaks were live in the original pipeline and all three are
-addressed here:
+Five separate leaks have been found in this pipeline and all are addressed
+here or in ``fta.data``:
 
 1. **Target-derived aggregates over the whole dataset.** League strength was a
    rolling mean of fee medians computed across every row, then handed to the
@@ -16,6 +16,13 @@ addressed here:
    and returns explicitly-named objects so a later cell cannot silently rebind
    the same names to a random split, which is exactly what notebook cell 26 did
    to cell 22's temporal split.
+4. **League strength fitted on the whole training fold.** Fixing (1) by fitting
+   on training rows still left each training row's own fee inside its league's
+   median, and gave 2015 rows a strength computed from 2016-17 fees.
+   ``asof_strength`` uses strictly earlier seasons only, for every row.
+5. **League labels pooled across countries** ("Super League" = China +
+   Switzerland + Greece), which corrupted both league strength and the
+   home-nation flag. See ``fta.leagues``.
 """
 
 from __future__ import annotations
@@ -25,7 +32,8 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from fta.config import HOLDOUT_SEASON
+from fta.config import HOLDOUT_SEASON, STRENGTH_SHRINKAGE, STRENGTH_WINDOW
+from fta.leagues import league_country
 
 
 def parse_fifa_stat(stat):
@@ -93,7 +101,6 @@ class FoldSafeAggregates:
         self.season_median_ = None
         self.global_median_ = None
         self.global_mean_ = None
-        self.league_strength_ = None
 
     def fit(self, train_df: pd.DataFrame, league_col: str = "League_to", season_col: str = "Season_transferred"):
         y = train_df[self.target]
@@ -102,22 +109,8 @@ class FoldSafeAggregates:
         self.league_median_ = train_df.groupby(league_col)[self.target].median()
         self.season_mean_ = train_df.groupby(season_col)[self.target].mean()
         self.season_median_ = train_df.groupby(season_col)[self.target].median()
-
-        # 3-year rolling mean of the buying league's median fee, computed
-        # inside the training fold and carried forward. The original computed
-        # this across all rows including the test season.
-        per_league_season = (
-            train_df.groupby([league_col, season_col])[self.target]
-            .median()
-            .reset_index()
-            .sort_values([league_col, season_col])
-        )
-        per_league_season["strength"] = per_league_season.groupby(league_col)[self.target].transform(
-            lambda s: s.rolling(window=3, min_periods=1).mean()
-        )
-        # The value carried into unseen (later) seasons is the last training
-        # value for that league.
-        self.league_strength_ = per_league_season.groupby(league_col)["strength"].last()
+        # League strength is no longer fitted here: a fold-level statistic puts
+        # each training row's own fee inside its feature. See ``asof_strength``.
         self._league_col = league_col
         self._season_col = season_col
         return self
@@ -127,7 +120,6 @@ class FoldSafeAggregates:
             raise RuntimeError("FoldSafeAggregates.transform called before fit.")
         out = df.copy()
         out["league_median_fee_to"] = out[self._league_col].map(self.league_median_).fillna(self.global_median_)
-        out["buying_league_strength"] = out[self._league_col].map(self.league_strength_).fillna(self.global_median_)
         out["season_mean_fee"] = out[self._season_col].map(self.season_mean_).fillna(self.global_mean_)
         out["season_median_fee"] = out[self._season_col].map(self.season_median_).fillna(self.global_median_)
         return out
@@ -150,30 +142,49 @@ class FoldSafeAggregates:
         return pd.Series(np.asarray(deflated, dtype=float) * scale.values, index=scale.index)
 
 
+def asof_strength(
+    rows: pd.DataFrame,
+    history: pd.DataFrame,
+    key: str,
+    season_col: str = "Season_transferred",
+    target: str = "Transfer_fee_in_mln",
+    window: int = STRENGTH_WINDOW,
+    shrinkage: float = STRENGTH_SHRINKAGE,
+) -> pd.Series:
+    """Market level of ``rows[key]`` (a league or club) as known before each row's season.
+
+    For a row in season S, take every fee in ``history`` with the same ``key``
+    from seasons S-window .. S-1 and compare its median with the median of all
+    fees in those seasons. The ratio is shrunk toward 1 (the market) by
+    ``n / (n + shrinkage)``, so a league seen twice cannot claim to be twice
+    as rich. A key with no prior fees is exactly 1.
+
+    Only strictly earlier seasons are used, for training and holdout rows
+    alike: no row's own fee, and no future fee, can reach its feature. The
+    ratio is unitless, so it does not carry fee inflation into the inputs of a
+    model trained on season-deflated fees.
+    """
+    hist = history[[key, season_col, target]].dropna()
+    out = pd.Series(1.0, index=rows.index, dtype=float)
+    for season in pd.unique(rows[season_col]):
+        past = hist[(hist[season_col] < season) & (hist[season_col] >= season - window)]
+        if past.empty:
+            continue
+        market = float(past[target].median())
+        stats = past.groupby(key)[target].agg(["median", "size"])
+        ratio = stats["median"] / market
+        weight = stats["size"] / (stats["size"] + shrinkage)
+        level = 1.0 + weight * (ratio - 1.0)
+        mask = rows[season_col] == season
+        out.loc[mask] = rows.loc[mask, key].map(level).fillna(1.0).to_numpy()
+    return out
+
+
 TOP_NATIONS = [
     "Brazil", "Argentina", "France", "Germany", "Spain",
     "England", "Italy", "Portugal", "Netherlands", "Belgium",
 ]
 
-LEAGUE_TO_COUNTRY = {
-    "Premier League": "England", " England": "England", "League One": "England",
-    "Championship": "England",
-    "LaLiga": "Spain", "LaLiga2": "Spain", "Primera División": "Spain",
-    "Serie A": "Italy", "Serie B": "Italy", "Serie C - B": "Italy",
-    "1.Bundesliga": "Germany", "Bundesliga": "Germany", "2.Bundesliga": "Germany",
-    "Ligue 1": "France", "Ligue 2": "France",
-    "Liga NOS": "Portugal", " Portugal": "Portugal", "Ledman Liga Pro": "Portugal",
-    "Eredivisie": "Netherlands",
-    "Série A": "Brazil", " Brazil": "Brazil",
-    "Süper Lig": "Turkey",
-    "Premier Liga": "Russia", " Russia": "Russia",
-    "Jupiler Pro League": "Belgium", " Belgium": "Belgium",
-    "Super League": "China", " China": "China",
-    "MLS": "United States",
-    "Argentina": "Argentina", "Torneo Final": "Argentina",
-    "Mexico": "Mexico", "Liga MX Clausura": "Mexico", "Liga MX Apertura": "Mexico",
-    "Scotland": "Scotland", "Premiership": "Scotland",
-}
 
 
 def group_position(pos) -> int:
@@ -213,15 +224,18 @@ def build_ten_factors(merged: pd.DataFrame, season_col: str = "Season_transferre
     """
     if "buying_league_strength" not in merged.columns:
         raise ValueError(
-            "buying_league_strength missing: fit FoldSafeAggregates on the "
-            "training fold and transform before building features, so the "
-            "league aggregate is not derived from held-out fees."
+            "buying_league_strength missing: compute it with asof_strength from "
+            "strictly earlier seasons before building features, so the league "
+            "aggregate is never derived from the row's own or a later fee."
         )
 
     out = merged.copy()
     contract_end = pd.to_numeric(out.get("contract_valid_until"), errors="coerce")
     out["Contract_Duration"] = (contract_end - out[season_col]).clip(lower=0).fillna(2.0)
-    out["Age_Feature"] = pd.to_numeric(out["age"], errors="coerce")
+    # Age at the move, from the transfer record. FIFA's ``age`` is as of the
+    # snapshot, which is now (correctly) up to a year before the move.
+    age_col = "Age" if "Age" in out.columns else "age"
+    out["Age_Feature"] = pd.to_numeric(out[age_col], errors="coerce")
     out["Financial_Strength"] = out["buying_league_strength"]
     out["Ability_Overall"] = pd.to_numeric(out["overall"], errors="coerce")
     out["Ability_Potential"] = pd.to_numeric(out["potential"], errors="coerce")
@@ -229,6 +243,10 @@ def build_ten_factors(merged: pd.DataFrame, season_col: str = "Season_transferre
     out["xA_Proxy"] = out["mentality_vision"].map(parse_fifa_stat) + out["attacking_crossing"].map(parse_fifa_stat)
     out["Passport_Premium"] = out["Nationality"].isin(TOP_NATIONS).astype(int)
     out["Position_Feature"] = out["player_positions"].map(group_position)
-    dest_country = out["League_to"].map(LEAGUE_TO_COUNTRY)
+    if "league_country_to" in out.columns:
+        dest_country = out["league_country_to"]
+    else:
+        clubs = out["Team_to"] if "Team_to" in out.columns else pd.Series(None, index=out.index)
+        dest_country = pd.Series([league_country(lg, c) for lg, c in zip(out["League_to"], clubs)], index=out.index)
     out["Home_Nation_Transfer"] = (out["Nationality"] == dest_country).astype(int)
     return out

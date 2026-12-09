@@ -32,26 +32,20 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from sklearn.ensemble import RandomForestRegressor
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
 from fta import config  # noqa: E402
-from fta.data import load_fifa, load_transfers  # noqa: E402
+from fta.explorer import PRIMARY_FEATURE_SET, make_forest  # noqa: E402
 from fta.fairness import (  # noqa: E402
     build_scorecard,
     group_residual_table,
-    permutation_proxy_leakage,
 )
-from fta.features import (  # noqa: E402
-    TEN_FACTORS,
-    FoldSafeAggregates,
-    build_ten_factors,
-    temporal_split,
-)
-from fta.matching import ambiguity_rate_by, attrition_table, strict_join  # noqa: E402
-from fta.regions import to_region  # noqa: E402
+from fta.impact import run_impact  # noqa: E402
+from fta.matching import ambiguity_rate_by, attrition_table  # noqa: E402
+from fta.pipeline import build_dataset, join_scope  # noqa: E402
+from fta.proxy import proxy_leakage  # noqa: E402
 from fta.techniques import run_all as run_techniques  # noqa: E402
 
 RESULTS = REPO_ROOT / "results"
@@ -88,24 +82,16 @@ def _dump(path: Path, payload) -> None:
 def main() -> int:
     RESULTS.mkdir(exist_ok=True)
     print("Loading data...")
-    transfers = load_transfers()
-    fifa = load_fifa(years=(2015, 2016, 2017, 2018, 2019))
-
-    # Keep only the seasons where a FIFA edition released *before* the window
-    # exists, so no rating post-dates the move it describes.
+    # Each season is joined to the FIFA edition released *before* its window
+    # (fta.data.load_fifa), so no rating, club or contract post-dates the move.
+    joined = join_scope()
+    transfers, fifa, matched = joined.scope, joined.fifa, joined.matched
     seasons = list(config.TRAIN_SEASONS) + [config.HOLDOUT_SEASON]
-    transfers = transfers[transfers["Season_transferred"].isin(seasons)].copy()
-    transfers = transfers.dropna(subset=["Transfer_fee", "Name"])
-    transfers = transfers[transfers["Age"] > 0]
-    transfers["Transfer_fee_in_mln"] = transfers["Transfer_fee"] / 1e6
-    transfers = transfers.reset_index(drop=True)
     print(f"  transfers in scope ({min(seasons)}-{max(seasons)}): {len(transfers)}")
     print(f"  FIFA player-season rows: {len(fifa)}")
 
     # ---------------------------------------------------------------- joins
-    print("\nJoining transfers to FIFA player-seasons (strict, identity-evidenced)...")
-    matched = strict_join(transfers, fifa)
-    matched["Region"] = matched["Nationality"].map(to_region)
+    print("\nJoined transfers to FIFA player-seasons (strict, identity-evidenced):")
     n_matched = int((matched["match_tier"] != "unmatched").sum())
     print(f"  matched {n_matched}/{len(matched)} ({n_matched / len(matched):.1%})")
     print("  by tier:")
@@ -134,20 +120,13 @@ def main() -> int:
     print("\nSurname-collision (ambiguous-match) rate by region:")
     print(ambiguity.to_string(index=False))
 
-    model_df = matched[matched["match_tier"] != "unmatched"].copy().reset_index(drop=True)
-
-    # ------------------------------------------------------ temporal split
+    # ------------------------------------ split, aggregates, features
     print(f"\nTemporal split: train {config.TRAIN_SEASONS} / test {config.HOLDOUT_SEASON}")
-    split = temporal_split(model_df["Season_transferred"])
+    featured, X, split, agg = build_dataset(PRIMARY_FEATURE_SET, joined=joined)
     print(f"  train {len(split.train_idx)} rows | test {len(split.test_idx)} rows")
-
-    # --------------------------------------------- fold-safe aggregates
-    agg = FoldSafeAggregates().fit(model_df.loc[split.train_idx])
-    model_df = agg.transform(model_df)
-    featured = build_ten_factors(model_df)
-
-    X = featured[TEN_FACTORS].astype(float)
-    X = X.fillna(X.loc[split.train_idx].median())
+    print(f"  features ({PRIMARY_FEATURE_SET}): {', '.join(X.columns)}")
+    # The original ten factors, with the same leak fixes, kept as a comparison.
+    _, X_ten, _, _ = build_dataset("ten", joined=joined)
     y_raw = featured["Transfer_fee_in_mln"].astype(float)
     seasons_col = featured["Season_transferred"]
 
@@ -162,22 +141,22 @@ def main() -> int:
     print("\nTraining models...")
     results = {}
 
-    rf_raw = RandomForestRegressor(
-        n_estimators=300, max_features="sqrt", min_samples_leaf=2,
-        random_state=config.RANDOM_SEED, n_jobs=-1,
-    )
+    rf_raw = make_forest()
     rf_raw.fit(X_train, y_train_raw)
     pred_raw = rf_raw.predict(X_test)
     results["rf_raw_fee"] = pred_raw
 
     y_train_def = agg.deflate(y_train_raw, seasons_col.loc[split.train_idx])
-    rf_def = RandomForestRegressor(
-        n_estimators=300, max_features="sqrt", min_samples_leaf=2,
-        random_state=config.RANDOM_SEED, n_jobs=-1,
-    )
+    rf_def = make_forest()
     rf_def.fit(X_train, y_train_def)
     pred_def = agg.reflate(rf_def.predict(X_test), seasons_col.loc[split.test_idx]).to_numpy()
     results["rf_season_deflated"] = pred_def
+
+    rf_ten = make_forest()
+    rf_ten.fit(X_ten.loc[split.train_idx], y_train_def)
+    results["rf_ten_factors_deflated"] = agg.reflate(
+        rf_ten.predict(X_ten.loc[split.test_idx]), seasons_col.loc[split.test_idx]
+    ).to_numpy()
 
     # ------------------------------------------------------------ scorecards
     scorecards = [
@@ -231,18 +210,29 @@ def main() -> int:
     # evidence of merit-based inputs. It is not: nationality can enter through
     # league and club. This measures how much of the residual gap each feature
     # actually carries.
-    print("\nProxy-leakage permutation test (how much of the max regional gap each feature carries):")
+    print("\nProxy-leakage test: drop-column refit and between-region permutation (how much of the max regional gap each feature carries):")
     # Uses the raw-fee model so predictions and residuals share one scale.
-    leak = permutation_proxy_leakage(rf_raw, X_test, y_test_raw, regions_test, n_repeats=5)
+    # Refit-without-feature on the audited (deflated) model, with paired intervals,
+    # plus a between- vs within-region permutation contrast (fta.proxy).
+    scale_test = agg.reflate(np.ones(len(split.test_idx)), seasons_col.loc[split.test_idx]).to_numpy()
+    leak = proxy_leakage(make_forest, X_train, y_train_def, X_test, y_test_raw, regions_test, scale_test)
     leak.to_csv(RESULTS / "proxy_leakage.csv", index=False)
     print(leak.head(10).to_string(index=False))
 
     # ------------------------------------------------- notebook techniques
     print("\nFairness techniques (reweighting, hierarchical, balancer, Simpson, conformal, shadow)...")
     techniques = run_techniques(featured, X, split, agg)
-    _dump(RESULTS / "techniques.json", techniques)
     for m in techniques["models"]:
         print(f"  {m['model']:26s} RMSE {m['rmse']:6.2f}  max gap {m['max_gap']:.3f}  {m['status']}")
+
+    # What each technique changed: the model with it against the model without it.
+    print("\nTechnique impact (without -> with, on the same scorecard)...")
+    techniques["impact"] = run_impact(featured, X, split, agg, X_ten, techniques)
+    for slug, p in techniques["impact"]["pairs"].items():
+        w, o = p["without"], p["with"]
+        print(f"  {slug:26s} RMSE {w['rmse']:6.2f} -> {o['rmse']:6.2f}  "
+              f"max gap {w['max_gap']:.3f} -> {o['max_gap']:.3f}  {w['status']} -> {o['status']}")
+    _dump(RESULTS / "techniques.json", techniques)
 
     _dump(
         RESULTS / "run_metadata.json",
@@ -258,6 +248,9 @@ def main() -> int:
                 "match_rate": float(n_matched / len(transfers)),
                 "n_train": int(len(split.train_idx)),
                 "n_test": int(len(split.test_idx)),
+                "feature_set": PRIMARY_FEATURE_SET,
+                "features": list(X.columns),
+                "fifa_edition_offset": config.FIFA_EDITION_OFFSET,
             "audit_config": config.AUDIT_CONFIG,
         },
     )

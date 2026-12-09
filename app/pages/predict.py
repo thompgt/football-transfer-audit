@@ -5,7 +5,6 @@ from __future__ import annotations
 import dash
 import dash_mantine_components as dmc
 import numpy as np
-import pandas as pd
 import plotly.graph_objects as go
 from dash import Input, Output, callback, dcc
 
@@ -22,7 +21,7 @@ from app.components import (
     stat_tile,
 )
 from app.theme import GRAPH_CONFIG, style_figure, tokens
-from fta.features import TEN_FACTORS
+from fta.explorer import LIME_SEEDS
 
 dash.register_page(__name__, path="/predict", name="Explore a prediction", order=5, section="Model",
                    icon="tabler:target-arrow", nav_hint="Fee, interval and explanation")
@@ -43,7 +42,8 @@ def layout(**_):
                         dmc.GridCol(player_select("predict-player"), span={"base": 12, "md": 8}),
                         dmc.GridCol(
                             dmc.Text(
-                                f"Ranges are {int(ex.interval_level * 100)}% prediction intervals. On the "
+                                f"Ranges are {int(ex.interval_level * 100)}% prediction intervals that scale with the "
+                                "predicted fee (a percentage either side). On the "
                                 f"held-out season they contained the real fee "
                                 f"{fmt_pct(ex.holdout_coverage)} of the time.",
                                 size="sm", c="dimmed"),
@@ -105,19 +105,28 @@ def _contribution_figure(names, values, scheme, xlabel):
     return fig
 
 
-def _lime_weights(ex, idx, season):
-    from lime.lime_tabular import LimeTabularExplainer
-
-    X_train = ex.X.loc[ex.split.train_idx, TEN_FACTORS]
-    explainer = LimeTabularExplainer(X_train.values, feature_names=TEN_FACTORS, mode="regression",
-                                     random_state=42)
-    row = ex.X.loc[idx, TEN_FACTORS].to_numpy(dtype=float)
-    exp = explainer.explain_instance(
-        row, lambda a: ex.model.predict(pd.DataFrame(a, columns=TEN_FACTORS)), num_features=len(TEN_FACTORS)
-    )
-    scale = float(ex.season_scale([season])[0])
-    rules, weights = zip(*exp.as_list())
-    return list(rules), [w * scale for w in weights]
+def _lime_panel(ex, idx, season, scheme):
+    """LIME averaged over several seeds, with the seed-to-seed spread as error bars."""
+    lime = ex.lime_explanation(ex.X.loc[[idx]], season)
+    lime = lime[lime["weight"].abs() > 0].copy()
+    fig = _contribution_figure(list(lime["rule"]), lime["weight"].to_numpy(), scheme, "LIME local weight, M€")
+    order = np.argsort(np.abs(lime["weight"].to_numpy()))
+    fig.data[0].error_x = {"type": "data", "array": lime["weight_sd"].to_numpy()[order].tolist(),
+                           "color": tokens(scheme)["text_secondary"], "thickness": 1.5}
+    top = lime.sort_values("weight", key=abs, ascending=False).head(5)
+    unstable = top[top["top_k_share"] < 1.0]
+    stability = (f"Across {len(LIME_SEEDS)} LIME seeds the top five features "
+                 + ("were the same every time." if unstable.empty else
+                    f"changed: {', '.join(unstable['feature'])} dropped out of the top five in some runs.")
+                 + " Whiskers show one standard deviation across seeds; a whisker longer than its bar means "
+                   "LIME cannot tell that feature's sign.")
+    return dmc.Stack([
+        dmc.Text("LIME fits a simple local model around this player. Weights describe the audited model's "
+                 "behaviour, not what the market pays. Binary and ordinal inputs are treated as categories.",
+                 size="sm", c="dimmed"),
+        dcc.Graph(figure=fig, config=GRAPH_CONFIG),
+        dmc.Text(stability, size="sm"),
+    ], gap="xs")
 
 
 @callback(Output("predict-body", "children"), Input("predict-player", "value"), Input("color-scheme", "data"))
@@ -193,27 +202,17 @@ def predict_body(player_id, scheme):
                 f"Starts from the model's average prediction for {season} ({fmt_meur(float(base[0]), digits=1)}). "
                 "Blue features push this player's predicted fee up, red push it down. Bars add up to the prediction.",
                 size="sm", c="dimmed"),
-            dcc.Graph(figure=_contribution_figure(TEN_FACTORS, shap_vals, scheme, "SHAP contribution, M€"),
+            dcc.Graph(figure=_contribution_figure(ex.features, shap_vals, scheme, "SHAP contribution, M€"),
                       config=GRAPH_CONFIG),
         ],
         gap="xs",
     )
 
-    rules, weights = _lime_weights(ex, idx, season)
-    lime_panel = dmc.Stack(
-        [
-            dmc.Text(
-                "LIME fits a simple local model around this player. Weights describe the audited model's "
-                "behaviour, not what the market pays.", size="sm", c="dimmed"),
-            dcc.Graph(figure=_contribution_figure(rules, np.array(weights), scheme, "LIME local weight, M€"),
-                      config=GRAPH_CONFIG),
-        ],
-        gap="xs",
-    )
+    lime_panel = _lime_panel(ex, idx, season, scheme)
 
     inputs_panel = data_table(
         ["Feature", "Value for this transfer", "Training median"],
-        [[f, f"{X_row.iloc[0][f]:.1f}", f"{ex.X.loc[ex.split.train_idx, f].median():.1f}"] for f in TEN_FACTORS],
+        [[f, f"{X_row.iloc[0][f]:.1f}", f"{ex.X.loc[ex.split.train_idx, f].median():.1f}"] for f in ex.features],
         numeric_cols={1, 2},
     )
 

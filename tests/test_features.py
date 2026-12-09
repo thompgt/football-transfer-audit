@@ -9,6 +9,7 @@ import pytest
 from fta.features import (
     FoldSafeAggregates,
     TemporalSplit,
+    asof_strength,
     build_ten_factors,
     group_position,
     parse_fifa_stat,
@@ -77,7 +78,6 @@ def test_aggregates_never_see_the_holdout_fees(panel):
     # An unseen league falls back to the *training* global median, not to a
     # statistic derived from its own held-out fees.
     assert (test["league_median_fee_to"] == agg.global_median_).all()
-    assert test["buying_league_strength"].notna().all()
 
 
 def test_aggregates_are_identical_regardless_of_what_test_rows_contain(panel):
@@ -145,3 +145,40 @@ def test_build_ten_factors_refuses_to_compute_the_leaky_aggregate_itself():
     assert out["Passport_Premium"].iloc[0] == 1
     assert out["Position_Feature"].iloc[0] == 3
     assert out["Home_Nation_Transfer"].iloc[0] == 0  # Brazilian -> England
+
+
+# ----------------------------------------------------------- as-of strength
+def _history():
+    return pd.DataFrame(
+        {
+            "Season_transferred": [2014, 2014, 2015, 2015, 2015, 2016, 2016],
+            "league": ["A", "B", "A", "B", "B", "A", "B"],
+            "Transfer_fee_in_mln": [10.0, 2.0, 12.0, 3.0, 3.0, 500.0, 4.0],
+        }
+    )
+
+
+def test_asof_strength_never_sees_the_rows_own_or_later_season():
+    """The leak: league strength used to be fitted on every training row,
+    so a row's own fee (and later seasons' fees) shaped its own feature."""
+    hist = _history()
+    rows = pd.DataFrame({"Season_transferred": [2016, 2015], "league": ["A", "A"]})
+    before = asof_strength(rows, hist, "league", shrinkage=0)
+
+    tampered = hist.copy()
+    tampered.loc[tampered["Season_transferred"] >= 2016, "Transfer_fee_in_mln"] *= 1000
+    after = asof_strength(rows, tampered, "league", shrinkage=0)
+    np.testing.assert_allclose(before.to_numpy(), after.to_numpy())
+
+    # Season 2015 sees only 2014: A = 10 against a market median of 6.
+    assert before.iloc[1] == pytest.approx(10.0 / 6.0)
+
+
+def test_asof_strength_shrinks_thin_keys_and_defaults_unseen_to_one():
+    hist = _history()
+    rows = pd.DataFrame({"Season_transferred": [2015, 2015, 2014], "league": ["A", "Z", "A"]})
+    level = asof_strength(rows, hist, "league", shrinkage=1)
+    # One prior fee: half-way between the raw ratio (10/6) and the market (1).
+    assert level.iloc[0] == pytest.approx(1 + 0.5 * (10.0 / 6.0 - 1))
+    assert level.iloc[1] == 1.0  # never seen
+    assert level.iloc[2] == 1.0  # no earlier season at all

@@ -37,9 +37,15 @@ HOLDOUT_SEASON = 2018
 # built from scouting data gathered before that. To describe a player as they
 # were *before* a transfer in season S (which opens in the summer of S), the
 # newest safe edition is the one released in the autumn of S-1, i.e. FIFA (S).
-# Using FIFA (S+1) - the previous behaviour - snapshots ratings updated months
-# after the move, partly in reaction to the move and its fee.
+# ``fta.data.load_fifa`` tags edition Y with Season = Y + FIFA_EDITION_OFFSET.
+# An offset of -1 reproduces the old, leaky FIFA (S+1) mapping: ratings,
+# club and contract as they stood months *after* the move.
 FIFA_EDITION_OFFSET = 0
+
+# How many prior seasons of fees define a league's or club's market level,
+# and how many transfers of shrinkage pull a thin league toward the market.
+STRENGTH_WINDOW = 3
+STRENGTH_SHRINKAGE = 5
 
 AUDIT_CONFIG = {
     "min_support": MIN_SUPPORT,

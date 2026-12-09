@@ -99,7 +99,7 @@ def main() -> int:
 
     fig.text(
         0.5, -0.02,
-        "A bar is only evidence of a disparity if its interval excludes the global mean line. "
+        "Evidence of a disparity requires a region's gap to the rest (adjusted BCa interval) to exclude zero. "
         f"Generated from results/region_stats.json ({payload['generated_utc']}).",
         ha="center", fontsize=8.5, color="#555555",
     )
@@ -108,12 +108,12 @@ def main() -> int:
     print(f"Wrote {OUTPUT_PATH}")
 
     for r in regions:
-        excludes = r["residual_ci_excludes_global"]
+        excludes = r.get("gap_significant", False)
         print(
             f"  {r['group']:16s} n={r['n']:4d}  {r['mean_residual']:+.3f} M€ "
             f"[{r['residual_ci_low']:+.3f}, {r['residual_ci_high']:+.3f}]  "
             f"{r['verdict']}"
-            f"{'  <- interval excludes global mean' if excludes else ''}"
+            f"{'  <- gap to the rest is significant' if excludes else ''}"
         )
     return 0
 
