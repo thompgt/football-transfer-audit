@@ -149,3 +149,27 @@ def test_linear_recalibration_recovers_a_compressed_slope():
     a, b = linear_recalibration(oob, y)
     assert b == pytest.approx(2.0)
     assert a + b * 5.5 == pytest.approx(5.5)
+
+
+def test_ale_recovers_a_linear_effect_and_ignores_a_dead_feature():
+    from sklearn.linear_model import LinearRegression
+
+    from fta.techniques import ale_curve
+
+    rng = np.random.default_rng(0)
+    X = pd.DataFrame({"a": rng.uniform(0, 10, 500), "b": rng.uniform(0, 10, 500)})
+    model = LinearRegression().fit(X, 3 * X["a"])
+    grid, ale, _ = ale_curve(model, X, "a")
+    assert (ale[-1] - ale[0]) == pytest.approx(3 * (grid[-1] - grid[0]), rel=1e-6)
+    _, ale_b, _ = ale_curve(model, X, "b")
+    assert max(abs(v) for v in ale_b) < 1e-6
+
+
+def test_proxy_gap_and_paired_interval():
+    from fta.proxy import max_gap, paired_gap_diff_ci
+
+    regions = np.array(["A"] * 50 + ["B"] * 50)
+    a = np.concatenate([np.full(50, -2.0), np.zeros(50)]) + np.random.default_rng(1).normal(0, 0.1, 100)
+    assert max_gap(a, regions, ["A", "B"]) == pytest.approx(2.0, abs=0.1)
+    lo, hi = paired_gap_diff_ci(a, a * 0.0, regions, ["A", "B"], n_samples=200)
+    assert lo > 1.5 and hi < 2.5

@@ -41,11 +41,11 @@ from fta.explorer import PRIMARY_FEATURE_SET, make_forest  # noqa: E402
 from fta.fairness import (  # noqa: E402
     build_scorecard,
     group_residual_table,
-    permutation_proxy_leakage,
 )
 from fta.impact import run_impact  # noqa: E402
 from fta.matching import ambiguity_rate_by, attrition_table  # noqa: E402
 from fta.pipeline import build_dataset, join_scope  # noqa: E402
+from fta.proxy import proxy_leakage  # noqa: E402
 from fta.techniques import run_all as run_techniques  # noqa: E402
 
 RESULTS = REPO_ROOT / "results"
@@ -212,7 +212,10 @@ def main() -> int:
     # actually carries.
     print("\nProxy-leakage permutation test (how much of the max regional gap each feature carries):")
     # Uses the raw-fee model so predictions and residuals share one scale.
-    leak = permutation_proxy_leakage(rf_raw, X_test, y_test_raw, regions_test, n_repeats=5)
+    # Refit-without-feature on the audited (deflated) model, with paired intervals,
+    # plus a between- vs within-region permutation contrast (fta.proxy).
+    scale_test = agg.reflate(np.ones(len(split.test_idx)), seasons_col.loc[split.test_idx]).to_numpy()
+    leak = proxy_leakage(make_forest, X_train, y_train_def, X_test, y_test_raw, regions_test, scale_test)
     leak.to_csv(RESULTS / "proxy_leakage.csv", index=False)
     print(leak.head(10).to_string(index=False))
 

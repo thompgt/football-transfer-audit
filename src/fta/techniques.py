@@ -44,7 +44,20 @@ BALANCER_SHRINKAGE = config.MIN_SUPPORT  # pseudo-rows pulling a region's shift 
 SIMPSON_MIN_GLOBAL = 12
 SIMPSON_MIN_WITHIN = 6
 PDP_FEATURES = ("Ability_Overall", "Ability_Potential", "Age_Feature", "Contract_Duration")
-ICE_LINES = 40
+ALE_BINS = 10
+SHADOW_SEEDS = (169, 170, 171, 172, 173)
+# The football profile only: no wage, reputation or market context, which carry region signal.
+SHADOW_CORE = ("Contract_Duration", "Age_Feature", "Ability_Overall", "Ability_Potential", "Position_Feature",
+               "On_Loan")
+FEATURE_GROUPS = {
+    "Ability (FIFA)": ("Ability_Overall", "Ability_Potential"),
+    "Status (wage, reputation)": ("Log_Wage", "Intl_Reputation"),
+    "Market context": ("Financial_Strength", "Selling_League_Strength", "Buying_Club_Strength",
+                       "Selling_Club_Strength"),
+    "Player profile": ("Age_Feature", "Contract_Duration", "Position_Feature", "On_Loan"),
+    "Nationality-derived": ("Home_Nation_Transfer", "Passport_Premium"),
+    "Hand-built proxies": ("xG_Proxy", "xA_Proxy"),
+}
 REFERENCE_REGION = "W. Europe"
 POSITION_LABELS = {0: "Goalkeeper", 1: "Defender", 2: "Midfielder", 3: "Forward"}
 AGE_BINS = [0, 21, 24, 27, 31, 60]
@@ -458,87 +471,163 @@ def conformal_by_region(oob_pred, y_train_def, deflated_test_pred, scale_test, y
 
 
 # ------------------------------------------------------------- counterfactual
-def shadow_counterfactual(X_train, y_train, regions_train, X_test, regions_test, scale_test,
-                          names_test, reference: str = REFERENCE_REGION) -> dict:
-    """Train a region-aware forest and swap every non-reference player to ``reference``.
-
-    The audited model never sees Region, so swapping it changes nothing by
-    construction. A "shadow" model that *is* allowed to see Region shows how
-    much a model trained on this history would pay for origin alone.
-    """
-    known = sorted(pd.unique(np.asarray(regions_train)))
-
+def _shadow_fit(X_train, y_train, regions_train, X_test, regions_test, scale, known, reference, seeds):
     def with_regions(X, regions):
         dummies = pd.get_dummies(pd.Categorical(np.asarray(regions), categories=known), prefix="Region")
         dummies.index = X.index
         return pd.concat([X, dummies.astype(float)], axis=1)
 
-    shadow = _forest()
-    shadow.fit(with_regions(X_train, regions_train), y_train)
+    X_tr = with_regions(X_train, regions_train)
+    X_orig = with_regions(X_test, regions_test)
+    X_swap = with_regions(X_test, np.full(len(X_test), reference))
+    premiums, importance = [], []
+    for seed in seeds:
+        # Every split may consider every column, so the region dummies are not
+        # starved by max_features="sqrt" (3 of 20 columns per split).
+        shadow = RandomForestRegressor(n_estimators=300, max_features=1.0, min_samples_leaf=2,
+                                       random_state=seed, n_jobs=-1).fit(X_tr, y_train)
+        premiums.append((shadow.predict(X_swap) - shadow.predict(X_orig)) * scale)
+        importance.append(sum(v for c, v in zip(X_tr.columns, shadow.feature_importances_)
+                              if c.startswith("Region_")))
+    premiums = np.asarray(premiums)
+    return premiums.mean(axis=0), premiums.std(axis=0), float(np.mean(importance)), shadow, X_tr.columns
+
+
+def _shadow_table(names, regions, premium, seed_sd):
+    rows = pd.DataFrame({"name": names, "region": regions, "premium": premium, "seed_sd": seed_sd})
+    table = group_residual_table(np.zeros(len(rows)), rows["premium"].to_numpy(), rows["region"].to_numpy())
+    return rows, [{"region": r["group"], "n": r["n"], "mean_premium": r["mean_residual"],
+                   "ci_low": r["residual_ci_low"], "ci_high": r["residual_ci_high"],
+                   "verdict": r["verdict"]} for r in table.to_dict(orient="records")]
+
+
+def shadow_counterfactual(X_train, y_train, regions_train, X_test, regions_test, scale_test,
+                          names_test, reference: str = REFERENCE_REGION,
+                          seeds=SHADOW_SEEDS) -> dict:
+    """Train region-aware forests and swap every non-reference player to ``reference``.
+
+    The audited model never sees Region, so swapping it changes nothing by
+    construction. A "shadow" model that *is* allowed to see Region shows how
+    much a model trained on this history would pay for origin alone.
+
+    Two shadows answer two questions. The *direct* shadow keeps every input,
+    so wage, reputation and market context have already absorbed whatever
+    region information they carry: its premium is what is left for region
+    once those proxies have spoken, a lower bound. The *total* shadow keeps
+    only the football profile (``SHADOW_CORE``) plus region, so region also
+    stands in for those proxies. Each is averaged over ``seeds`` forests and
+    reports the seed-to-seed spread per player. The swap still produces
+    profiles that may not occur in the data (a West European label on a
+    player from a Brazilian club), so these are model counterfactuals, not
+    market ones.
+    """
+    known = sorted(pd.unique(np.asarray(regions_train)))
     regions_test = np.asarray(regions_test)
     mask = (regions_test != reference) & np.isin(regions_test, known)
-    X_orig = with_regions(X_test[mask], regions_test[mask])
-    X_swap = with_regions(X_test[mask], np.full(mask.sum(), reference))
     scale = np.asarray(scale_test)[mask]
-    premium = (shadow.predict(X_swap) - shadow.predict(X_orig)) * scale
-    rows = pd.DataFrame({"name": np.asarray(names_test)[mask], "region": regions_test[mask], "premium": premium})
-    table = group_residual_table(np.zeros(len(rows)), rows["premium"].to_numpy(), rows["region"].to_numpy())
-    region_importance = {
-        c.replace("Region_", ""): float(v)
-        for c, v in zip(with_regions(X_train.iloc[:1], [known[0]]).columns, shadow.feature_importances_)
-        if c.startswith("Region_")
-    }
-    return {
-        "reference": reference,
-        "players": rows.to_dict(orient="records"),
-        "by_region": [{"region": r["group"], "n": r["n"], "mean_premium": r["mean_residual"],
-                       "ci_low": r["residual_ci_low"], "ci_high": r["residual_ci_high"],
-                       "verdict": r["verdict"]} for r in table.to_dict(orient="records")],
-        "mean_premium": float(premium.mean()) if len(premium) else None,
-        "region_feature_importance": region_importance,
-    }
+    names = np.asarray(names_test)[mask]
+    out = {"reference": reference, "seeds": list(seeds), "core_features": list(SHADOW_CORE)}
+    for key, cols in (("direct", list(X_train.columns)), ("total", [c for c in SHADOW_CORE if c in X_train.columns])):
+        premium, sd, imp, shadow, columns = _shadow_fit(
+            X_train[cols], y_train, regions_train, X_test[cols][mask], regions_test[mask], scale, known,
+            reference, seeds)
+        rows, by_region = _shadow_table(names, regions_test[mask], premium, sd)
+        out[key] = {
+            "players": rows.to_dict(orient="records"),
+            "by_region": by_region,
+            "mean_premium": float(premium.mean()) if len(premium) else None,
+            "mean_seed_sd": float(sd.mean()) if len(sd) else None,
+            "region_importance": imp,
+            "region_feature_importance": {c.replace("Region_", ""): float(v)
+                                          for c, v in zip(columns, shadow.feature_importances_)
+                                          if c.startswith("Region_")},
+        }
+    # Back-compatible top level: the direct shadow.
+    out.update({k: out["direct"][k] for k in ("players", "by_region", "mean_premium",
+                                               "region_feature_importance")})
+    return out
 
 
 # ------------------------------------------------------------- explainability
-def shap_summary(model, X_test, scale_test, regions_test) -> dict:
+def shap_summary(model, X_test, scale_test, regions_test, background) -> dict:
+    """Interventional SHAP against a training background, per feature and per feature group.
+
+    Without background data TreeExplainer uses the path-dependent algorithm,
+    which splits credit among correlated inputs (overall and potential; wage and
+    reputation) according to the trees' split order. The interventional
+    algorithm with a sample of training rows as the background answers a
+    clearer question: how far does this input move the prediction from the
+    training average? Correlated inputs are also summed into ``FEATURE_GROUPS``,
+    whose totals are stable however the credit is split inside a group.
+    """
     import shap
 
-    explainer = shap.TreeExplainer(model)
-    values = np.asarray(explainer.shap_values(X_test)) * np.asarray(scale_test)[:, None]
+    explainer = shap.TreeExplainer(model, data=background, feature_perturbation="interventional")
+    values = np.asarray(explainer.shap_values(X_test, check_additivity=False)) * np.asarray(scale_test)[:, None]
     feats = list(X_test.columns)
     ranks = X_test.rank(pct=True).to_numpy()
     mean_abs = np.abs(values).mean(axis=0)
     order = list(np.argsort(-mean_abs))
     regions_test = np.asarray(regions_test)
+    groups = {g: [feats.index(f) for f in fs if f in feats] for g, fs in FEATURE_GROUPS.items()}
+    groups = {g: idx for g, idx in groups.items() if idx}
+    group_vals = {g: values[:, idx].sum(axis=1) for g, idx in groups.items()}
     by_region = []
     for region in pd.unique(regions_test):
         m = regions_test == region
         if m.sum() < config.MIN_REPORTABLE:
             continue
         by_region.append({"region": region, "n": int(m.sum()),
-                          "mean_shap": {f: float(values[m, j].mean()) for j, f in enumerate(feats)}})
+                          "mean_shap": {f: float(values[m, j].mean()) for j, f in enumerate(feats)},
+                          "mean_group_shap": {g: float(v[m].mean()) for g, v in group_vals.items()}})
     return {
+        "method": "interventional, background = 100 training rows",
         "features": [feats[j] for j in order],
         "mean_abs": [float(mean_abs[j]) for j in order],
         "beeswarm": [{"feature": feats[j], "shap": values[:, j].round(4).tolist(),
                       "value_rank": ranks[:, j].round(3).tolist()} for j in order],
+        "groups": {g: {"features": [feats[j] for j in idx], "mean_abs": float(np.abs(group_vals[g]).mean())}
+                   for g, idx in groups.items()},
         "by_region": sorted(by_region, key=lambda r: -r["n"]),
     }
 
 
-def pdp_ice(model, X_test, scale: float, features=PDP_FEATURES, n_lines: int = ICE_LINES) -> list[dict]:
-    """Partial dependence (average) and ICE (per-transfer) curves, in M€."""
-    from sklearn.inspection import partial_dependence
+def ale_curve(model, X, feature: str, n_bins: int = ALE_BINS):
+    """First-order accumulated local effects of ``feature`` (Apley & Zhu), centred.
 
-    rng = np.random.default_rng(config.RANDOM_SEED)
-    pick = rng.choice(len(X_test), size=min(n_lines, len(X_test)), replace=False)
+    PDP and ICE sweep a feature across its whole range with everything else
+    fixed, so they score players who cannot exist (a potential below the
+    current rating, a 19-year-old with a veteran's reputation). ALE only moves
+    each row within its own quantile bin, where the other inputs are still
+    realistic, and accumulates those local differences.
+    """
+    x = X[feature].to_numpy(dtype=float)
+    edges = np.unique(np.quantile(x, np.linspace(0, 1, n_bins + 1)))
+    if len(edges) < 2:
+        return edges.tolist(), [0.0] * len(edges), [len(x)]
+    bins = np.clip(np.searchsorted(edges, x, side="left") - 1, 0, len(edges) - 2)
+    effects, counts = [], []
+    for k in range(len(edges) - 1):
+        rows = X[bins == k]
+        counts.append(int(len(rows)))
+        if rows.empty:
+            effects.append(0.0)
+            continue
+        lo, hi = rows.copy(), rows.copy()
+        lo[feature], hi[feature] = edges[k], edges[k + 1]
+        effects.append(float(np.mean(model.predict(hi) - model.predict(lo))))
+    ale = np.concatenate([[0.0], np.cumsum(effects)])
+    centres = (ale[:-1] + ale[1:]) / 2
+    ale = ale - np.average(centres, weights=np.maximum(counts, 1))
+    return edges.tolist(), ale.tolist(), counts
+
+
+def ale_summary(model, X, scale: float, features=PDP_FEATURES) -> list[dict]:
+    """ALE curves in M EUR at the holdout's fee scale, over the training and holdout rows given."""
     out = []
     for feat in features:
-        res = partial_dependence(model, X_test, [feat], kind="both", grid_resolution=20)
-        grid = np.asarray(res["grid_values"][0])
-        out.append({"feature": feat, "grid": grid.tolist(),
-                    "average": (np.asarray(res["average"][0]) * scale).tolist(),
-                    "ice": (np.asarray(res["individual"][0])[pick] * scale).round(3).tolist()})
+        grid, ale, counts = ale_curve(model, X, feat)
+        out.append({"feature": feat, "grid": grid, "ale": [v * scale for v in ale], "n": counts})
     return out
 
 
@@ -648,7 +737,8 @@ def run_all(featured: pd.DataFrame, X: pd.DataFrame, split, agg) -> dict:
                                          scale_te, y_te, reg_te),
         "shadow": shadow_counterfactual(X_tr, y_tr_def, reg_tr, X_te, reg_te, scale_te,
                                         featured.loc[te, "Name"].to_numpy()),
-        "shap": shap_summary(primary, X_te, scale_te, reg_te),
-        "pdp_ice": pdp_ice(primary, X_te, holdout_scale),
+        "shap": shap_summary(primary, X_te, scale_te, reg_te,
+                             X_tr.sample(min(100, len(X_tr)), random_state=config.RANDOM_SEED)),
+        "ale": ale_summary(primary, pd.concat([X_tr, X_te]), holdout_scale),
         "conclusive_label": CONCLUSIVE,
     }

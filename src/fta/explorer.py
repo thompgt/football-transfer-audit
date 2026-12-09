@@ -97,7 +97,11 @@ class Explorer:
         if cached is None:
             import shap
 
-            cached = shap.TreeExplainer(self.model)
+            # Interventional SHAP against training rows: credit among correlated
+            # inputs is not split by the trees' split order (path-dependent).
+            background = self.X.loc[self.split.train_idx, self.features].sample(
+                min(100, len(self.split.train_idx)), random_state=config.RANDOM_SEED)
+            cached = shap.TreeExplainer(self.model, data=background, feature_perturbation="interventional")
             self.__dict__["_shap_explainer"] = cached
         return cached
 
@@ -115,7 +119,7 @@ class Explorer:
         additive: ``base + sum(contributions) == predicted fee``.
         """
         explainer = self.shap_explainer()
-        values = np.asarray(explainer.shap_values(X_rows[self.features]))
+        values = np.asarray(explainer.shap_values(X_rows[self.features], check_additivity=False))
         scale = self.season_scale(seasons)
         base = float(np.ravel(explainer.expected_value)[0])
         contribs = pd.DataFrame(values * scale[:, None], columns=self.features, index=X_rows.index)
