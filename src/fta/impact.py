@@ -61,11 +61,13 @@ def point_estimate_verdict(y_true, y_pred, regions) -> dict:
     """The verdict without bootstrap intervals or minimum support.
 
     What the notebook did: every reportable group (n >= MIN_REPORTABLE) counts,
-    and a point-estimate gap above the threshold is a FAIL. Shown next to the
-    audit's rule so the effect of the rule on the verdict is visible.
+    its gap is its mean residual minus the global mean, and a point-estimate
+    gap above the threshold is a FAIL. Shown next to the audit's rule so the
+    effect of the rule on the verdict is visible.
     """
     table = group_residual_table(y_true, y_pred, regions, n_samples=1)
-    counted = table[table["n"] >= config.MIN_REPORTABLE]
+    counted = table[table["n"] >= config.MIN_REPORTABLE].copy()
+    counted["residual_gap"] = counted["mean_residual"] - table.attrs["global_mean_residual"]
     gaps = counted["residual_gap"].abs()
     worst = counted.loc[gaps.idxmax()] if len(counted) else None
     max_gap = float(gaps.max()) if len(counted) else float("nan")
@@ -87,7 +89,8 @@ def verdict_rule_impact(primary: dict, y_true, y_pred, regions) -> dict:
         "with": {"status": primary["status"], "max_gap": primary["max_gap"],
                  "groups_counted": len(solid),
                  "breaching": [{"group": r["group"], "n": r["n"], "gap": r["residual_gap"],
-                                "ci_low": r["residual_ci_low"], "ci_high": r["residual_ci_high"]}
+                                "ci_low": r["gap_ci_low"], "ci_high": r["gap_ci_high"],
+                                "ci_level": r["gap_ci_level"]}
                                for r in solid if abs(r["residual_gap"]) > config.BIAS_GAP_THRESHOLD]},
         "threshold": config.BIAS_GAP_THRESHOLD,
         "global_mean_residual": primary["global_mean_residual"],

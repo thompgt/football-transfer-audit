@@ -64,9 +64,9 @@ def layout(**_):
     chart = section(
         f"Error by origin region · {stats['holdout_season']} holdout",
         f"Dots are group means; whiskers are {level}% bootstrap intervals over "
-        f"{stats['bootstrap_samples']:,} resamples. The dashed line is the model's global mean and the "
-        "shaded band is the declared threshold around it. A region is evidence of a disparity only if it "
-        "has enough data and its whole interval sits outside the band.",
+        f"{stats['bootstrap_samples']:,} resamples (BCa). The dashed line is the model's global mean and the "
+        "shaded band is the declared threshold around it. The verdict itself compares each region with "
+        "everyone else (see the table), with intervals adjusted for the number of regions tested.",
         controls,
         graph("region-chart"),
     )
@@ -78,15 +78,18 @@ def layout(**_):
         rows.append([
             r["group"], str(r["n"]), support_badge(r["verdict"]),
             fmt_meur(r["mean_residual"], True), ci, fmt_meur(r["residual_gap"], True),
-            "yes" if r["residual_ci_excludes_global"] else "no",
+            (f"[{fmt_meur(r['gap_ci_low'], True)}, {fmt_meur(r['gap_ci_high'], True)}]"
+             if r.get("gap_ci_low") is not None else "–"),
+            "yes" if r.get("gap_significant") else "no",
             fmt_meur(r["MAE"]), f"{r['mae_ratio']:.2f}×",
         ])
     table = section(
         "Region table",
-        "Gap = region mean minus global mean. The interval-excludes column asks whether the region's "
-        "interval excludes the global mean, which is the test used for significance.",
-        data_table(["Region", "n", "Support", "Mean error", f"{level}% CI", "Gap vs global",
-                    "CI excludes global?", "MAE", "MAE ratio"], rows, numeric_cols={1, 3, 5, 7, 8}),
+        "Gap = region mean minus the mean of every other transfer. Its interval is a BCa bootstrap of that "
+        "difference, Bonferroni-adjusted for the number of regions that meet minimum support; a gap is "
+        "significant only if that interval excludes zero.",
+        data_table(["Region", "n", "Support", "Mean error", f"{level}% CI", "Gap vs rest", "Gap CI (adjusted)",
+                    "Significant?", "MAE", "MAE ratio"], rows, numeric_cols={1, 3, 5, 6, 8, 9}),
     )
 
     notes = []
