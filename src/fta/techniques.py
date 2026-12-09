@@ -321,36 +321,42 @@ def calibration_by_bin(y_true, y_pred, regions, q: int = 5) -> list[dict]:
 
 
 # ---------------------------------------------------------------- uncertainty
-def conformal_by_region(oob_abs_resid, deflated_test_pred, scale_test, y_test, regions_test,
+def conformal_by_region(oob_pred, y_train_def, deflated_test_pred, scale_test, y_test, regions_test,
                         levels=(0.8, 0.9)) -> dict:
-    """Split-conformal radius from out-of-bag residuals; coverage overall and per region."""
-    n = len(oob_abs_resid)
-    out = {"levels": []}
+    """Relative-error split-conformal intervals (``fta.conformal``) from out-of-bag predictions.
+
+    Coverage is reported overall, per region and per predicted-fee quintile:
+    a fair interval keeps its promise for every region *and* every price band.
+    """
+    from fta.conformal import conformal_quantile, coverage_by_band, relative_interval, relative_scores
+
+    scores = relative_scores(y_train_def, oob_pred)
+    out = {"levels": [], "score": "relative |y - f(x)| / f(x)"}
     y_test = np.asarray(y_test, float)
     regions_test = np.asarray(regions_test)
+    band = pd.qcut(deflated_test_pred, 5, labels=False, duplicates="drop")
     for level in levels:
-        q = min(1.0, np.ceil((n + 1) * level) / n)
-        radius = float(np.quantile(oob_abs_resid, q, method="higher"))
-        lo = np.clip(deflated_test_pred - radius, 0, None) * scale_test
-        hi = (deflated_test_pred + radius) * scale_test
+        radius = conformal_quantile(scores, level)
+        lo, hi = relative_interval(deflated_test_pred, radius, scale_test)
         covered = (y_test >= lo) & (y_test <= hi)
         per_region = []
         for region in pd.unique(regions_test):
             m = regions_test == region
             per_region.append({"region": region, "n": int(m.sum()), "coverage": float(covered[m].mean()),
                                "mean_width": float((hi - lo)[m].mean())})
-        out["levels"].append({"level": level, "radius_deflated": radius,
+        out["levels"].append({"level": level, "radius_relative": radius,
                               "coverage": float(covered.mean()),
                               "mean_width": float((hi - lo).mean()),
-                              "by_region": sorted(per_region, key=lambda r: -r["n"])})
+                              "by_region": sorted(per_region, key=lambda r: -r["n"]),
+                              "by_band": coverage_by_band(y_test, lo, hi, band)})
     order = np.argsort(deflated_test_pred)
-    level90 = out["levels"][-1]
-    radius = level90["radius_deflated"]
+    radius = out["levels"][-1]["radius_relative"]
+    lo, hi = relative_interval(deflated_test_pred, radius, scale_test)
     out["ranked"] = {
         "level": levels[-1],
         "pred": (deflated_test_pred * scale_test)[order].tolist(),
-        "low": (np.clip(deflated_test_pred - radius, 0, None) * scale_test)[order].tolist(),
-        "high": ((deflated_test_pred + radius) * scale_test)[order].tolist(),
+        "low": lo[order].tolist(),
+        "high": hi[order].tolist(),
         "actual": y_test[order].tolist(),
         "region": regions_test[order].tolist(),
     }
@@ -512,7 +518,6 @@ def run_all(featured: pd.DataFrame, X: pd.DataFrame, split, agg) -> dict:
 
     # ---- diagnostics on the primary model
     frame = _analysis_frame(featured, te, y_te, primary_pred, reg_te)
-    oob_abs = np.abs(primary.oob_prediction_ - y_tr_def.to_numpy())
 
     holdout_scale = float(np.median(scale_te))
     return {
@@ -531,7 +536,8 @@ def run_all(featured: pd.DataFrame, X: pd.DataFrame, split, agg) -> dict:
         "balancer_corrections": {k: float(v) * holdout_scale for k, v in bal_corr.items()},
         "simpson": simpson_analysis(frame),
         "calibration": calibration_by_bin(y_te, primary_pred, reg_te),
-        "conformal": conformal_by_region(oob_abs, primary.predict(X_te), scale_te, y_te, reg_te),
+        "conformal": conformal_by_region(primary.oob_prediction_, y_tr_def.to_numpy(), primary.predict(X_te),
+                                         scale_te, y_te, reg_te),
         "shadow": shadow_counterfactual(X_tr, y_tr_def, reg_tr, X_te, reg_te, scale_te,
                                         featured.loc[te, "Name"].to_numpy()),
         "shap": shap_summary(primary, X_te, scale_te, reg_te),

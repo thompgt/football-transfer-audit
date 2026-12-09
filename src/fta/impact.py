@@ -97,21 +97,40 @@ def verdict_rule_impact(primary: dict, y_true, y_pred, regions) -> dict:
     }
 
 
-def conformal_vs_naive(in_sample_abs, oob_abs, deflated_pred, scale, y_true, regions, level=0.9) -> dict:
-    """Coverage of a 90% interval from in-sample residuals vs from out-of-bag ones."""
+def conformal_variants(in_sample_pred, oob_pred, y_train_def, deflated_pred, scale, y_true, regions,
+                       level=0.9) -> dict:
+    """Coverage of a 90% interval built three ways, overall, per region and per fee quintile.
+
+    ``in_sample``: constant width from the forest's in-sample residuals (too small).
+    ``without``: constant width from out-of-bag residuals (the first shipped version).
+    ``with``: relative width from out-of-bag residuals (``fta.conformal``, shipped now).
+    """
+    from fta.conformal import (
+        absolute_interval,
+        conformal_quantile,
+        coverage_by_band,
+        relative_interval,
+        relative_scores,
+    )
+
     y_true = np.asarray(y_true, float)
     regions = np.asarray(regions)
+    band = pd.qcut(deflated_pred, 5, labels=False, duplicates="drop")
+    y_tr = np.asarray(y_train_def, float)
+    variants = {
+        "in_sample": absolute_interval(deflated_pred, conformal_quantile(np.abs(in_sample_pred - y_tr), level), scale),
+        "without": absolute_interval(deflated_pred, conformal_quantile(np.abs(oob_pred - y_tr), level), scale),
+        "with": relative_interval(deflated_pred, conformal_quantile(relative_scores(y_tr, oob_pred), level), scale),
+    }
     out = {"level": level}
-    for name, resid in (("without", in_sample_abs), ("with", oob_abs)):
-        n = len(resid)
-        radius = float(np.quantile(resid, min(1.0, np.ceil((n + 1) * level) / n), method="higher"))
-        lo = np.clip(deflated_pred - radius, 0, None) * scale
-        hi = (deflated_pred + radius) * scale
+    for name, (lo, hi) in variants.items():
         cov = (y_true >= lo) & (y_true <= hi)
         by = [{"region": g, "n": int((regions == g).sum()), "coverage": float(cov[regions == g].mean())}
               for g in pd.unique(regions) if (regions == g).sum() >= config.MIN_REPORTABLE]
         out[name] = {"coverage": float(cov.mean()), "mean_width": float((hi - lo).mean()),
-                     "radius_deflated": radius, "by_region": sorted(by, key=lambda r: -r["n"])}
+                     "zero_lower_bounds": int((lo <= 0).sum()),
+                     "by_region": sorted(by, key=lambda r: -r["n"]),
+                     "by_band": coverage_by_band(y_true, lo, hi, band)}
     return out
 
 
@@ -176,9 +195,7 @@ def run_impact(featured, X, split, agg, X_ten, techniques: dict) -> dict:
 
     # ---- the verdict rule and the conformal interval
     out["verdict_rule"] = verdict_rule_impact(primary, y_te, primary_pred, reg_te)
-    y_tr_np = y_tr_def.to_numpy()
-    out["conformal"] = conformal_vs_naive(
-        np.abs(primary_model.predict(X.loc[tr]) - y_tr_np),
-        np.abs(primary_model.oob_prediction_ - y_tr_np),
+    out["conformal"] = conformal_variants(
+        primary_model.predict(X.loc[tr]), primary_model.oob_prediction_, y_tr_def.to_numpy(),
         primary_model.predict(X.loc[te]), scale_te, y_te, reg_te)
     return out

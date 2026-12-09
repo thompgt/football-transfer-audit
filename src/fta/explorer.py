@@ -7,8 +7,9 @@ the three things an interactive view needs and the batch scripts do not:
 
 * a **prediction interval** for every fee, so the UI never shows a bare point
   estimate. It is a split-conformal interval built from the forest's
-  out-of-bag residuals on the training seasons, and its empirical coverage on
-  the held-out season is reported next to it rather than assumed;
+  out-of-bag predictions on the training seasons, with a width proportional
+  to the predicted fee (``fta.conformal``); its empirical coverage on the
+  held-out season is reported next to it rather than assumed;
 * per-row **SHAP** contributions converted back to millions of euros;
 * **counterfactuals** that change only a player's nationality and recompute
   the features that depend on it.
@@ -28,6 +29,7 @@ import pandas as pd
 from sklearn.ensemble import RandomForestRegressor
 
 from fta import config
+from fta.conformal import conformal_quantile, relative_interval, relative_scores
 from fta.data import RATINGS_ZIP, REPO_ROOT, TRANSFERS_ZIP
 from fta.features import TOP_NATIONS, FoldSafeAggregates, TemporalSplit
 from fta.leagues import league_country
@@ -55,7 +57,7 @@ class Explorer:
     agg: FoldSafeAggregates
     model: RandomForestRegressor
     features: list
-    interval_halfwidth: float  # in season-deflated units
+    interval_radius: float  # relative: the interval is pred * [1 - r, 1 + r] (fta.conformal)
     interval_level: float
     holdout_coverage: float
     holdout_pred: np.ndarray = field(repr=False)
@@ -74,8 +76,7 @@ class Explorer:
         """``(point, low, high)`` in millions of euros. Fees cannot go below zero."""
         deflated = self.model.predict(X_rows[self.features])
         scale = self.season_scale(seasons)
-        low = np.clip(deflated - self.interval_halfwidth, 0, None) * scale
-        high = (deflated + self.interval_halfwidth) * scale
+        low, high = relative_interval(deflated, self.interval_radius, scale)
         return deflated * scale, low, high
 
     def is_holdout(self, idx) -> bool:
@@ -173,14 +174,11 @@ def fit_explorer(interval_level: float = INTERVAL_LEVEL, feature_set: str = PRIM
     model = make_forest(oob_score=True)
     model.fit(X.loc[split.train_idx], y_train)
 
-    oob_abs = np.abs(model.oob_prediction_ - y_train.to_numpy())
-    n = len(oob_abs)
-    q_level = min(1.0, np.ceil((n + 1) * interval_level) / n)
-    halfwidth = float(np.quantile(oob_abs, q_level, method="higher"))
+    radius = conformal_quantile(relative_scores(y_train.to_numpy(), model.oob_prediction_), interval_level)
 
     explorer = Explorer(
         df=df, X=X, split=split, agg=agg, model=model, features=list(FEATURE_SETS[feature_set]),
-        interval_halfwidth=halfwidth, interval_level=interval_level,
+        interval_radius=radius, interval_level=interval_level,
         holdout_coverage=float("nan"), holdout_pred=np.empty(0),
     )
     test = split.test_idx
