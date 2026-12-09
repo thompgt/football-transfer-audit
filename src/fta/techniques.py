@@ -31,13 +31,16 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import RandomForestRegressor
-from sklearn.model_selection import cross_val_predict, train_test_split
+from sklearn.model_selection import train_test_split
 
 from fta import config
 from fta.fairness import CONCLUSIVE, build_scorecard, group_residual_table
 
 N_FEE_BANDS = 5
 HIERARCHY_MIN_GROUP = 80  # training rows a region needs for its own residual model
+WEIGHT_CAP = 5.0  # no training row may weigh more than 5x the average
+LEAGUE_SHRINKAGE = 10  # pseudo-rows pulling a league's error toward the overall error
+BALANCER_SHRINKAGE = config.MIN_SUPPORT  # pseudo-rows pulling a region's shift toward zero
 SIMPSON_MIN_GLOBAL = 12
 SIMPSON_MIN_WITHIN = 6
 PDP_FEATURES = ("Ability_Overall", "Ability_Potential", "Age_Feature", "Contract_Duration")
@@ -62,37 +65,62 @@ def fee_bands(y, n_bands: int = N_FEE_BANDS) -> pd.Series:
     return pd.Series(pd.qcut(y, q=n_bands, labels=False, duplicates="drop"), index=y.index).astype(int)
 
 
-def inverse_frequency_weights(regions, y, n_bands: int = N_FEE_BANDS) -> pd.Series:
-    """``w = 1 / (P(region) * P(fee band))``, normalised to mean 1.
+def inverse_frequency_weights(regions, y, n_bands: int = N_FEE_BANDS, min_group: int = config.MIN_SUPPORT,
+                              cap: float = WEIGHT_CAP) -> pd.Series:
+    """``w = 1 / (P(region) * P(fee band))``, small regions pooled, capped, mean 1.
 
-    The notebook's pre-processing weights (cell 30). Each region's total weight
-    becomes roughly equal regardless of how many transfers it has, and each fee
-    band likewise, so the forest's split criterion is not dominated by
-    plentiful mid-priced West European moves. The cost: a region with a single
-    training row gets the same total mass as one with hundreds, so its one row
-    receives an enormous weight.
+    The notebook's pre-processing weights (cell 30) give each region roughly
+    equal total mass. Applied to every region, that handed a one-row
+    ``Unmapped`` group the mass of 300 West European transfers: the largest
+    weight was 47x the smallest and the effective sample fell from 585 to
+    about 133. Two guards now apply. Regions below ``min_group`` training rows
+    are pooled into one "small regions" group for the weight calculation, and
+    weights are capped at ``cap`` times the mean before renormalising.
     """
     regions = pd.Series(regions).reset_index(drop=True)
+    counts = regions.map(regions.value_counts())
+    pooled = regions.where(counts >= min_group, "small regions")
     bands = fee_bands(pd.Series(y).reset_index(drop=True), n_bands)
-    region_freq = regions.map(regions.value_counts(normalize=True))
+    region_freq = pooled.map(pooled.value_counts(normalize=True))
     band_freq = bands.map(bands.value_counts(normalize=True))
     w = 1.0 / (region_freq.to_numpy() * band_freq.to_numpy())
-    return pd.Series(w / w.mean(), index=pd.Series(y).index)
+    w = w / w.mean()
+    for _ in range(10):  # clip, renormalise, repeat until the cap holds
+        w = np.minimum(w, cap)
+        w = w / w.mean()
+        if w.max() <= cap * (1 + 1e-9):
+            break
+    return pd.Series(w, index=pd.Series(y).index)
 
 
-def league_error_weights(X, y, leagues, cv: int = 3) -> pd.Series:
-    """Up-weight leagues the model currently gets most wrong (notebook cell 22).
+def league_error_weights(X, y, leagues, seasons, shrinkage: float = LEAGUE_SHRINKAGE) -> pd.Series:
+    """Up-weight selling leagues the model gets most wrong (notebook cell 22), done safely.
 
-    Cross-validated absolute errors are averaged per selling league and mapped
-    to ``1 + (MAE - min) / (max - min)``, so weights run from 1 (easiest
-    league) to 2 (hardest), then normalised to mean 1.
+    Three fixes against the notebook version. Errors come from rolling-origin
+    fits (each season predicted by a forest trained on earlier training
+    seasons only), not a random k-fold that trains on the future. ``leagues``
+    should be country-safe keys (``league_key_from``), not raw labels that pool
+    China, Switzerland and Greece under "Super League". And each league's MAE
+    is shrunk toward the overall MAE by ``n / (n + shrinkage)``, so a league
+    seen three times cannot claim the top weight on noise. Rows in the first
+    season (no earlier fit) and leagues never scored get weight 1 before
+    normalising. Weights run 1 (easiest) to 2 (hardest), mean 1.
     """
-    pred = cross_val_predict(_forest(n_estimators=100), X, y, cv=cv)
-    abs_err = pd.Series(np.abs(pred - np.asarray(y, dtype=float)), index=pd.Series(leagues).index)
-    league_mae = abs_err.groupby(np.asarray(leagues)).mean()
-    lo, hi = league_mae.min(), league_mae.max()
-    factor = 1.0 + (league_mae - lo) / (hi - lo + 1e-8)
-    w = pd.Series(np.asarray(leagues)).map(factor).fillna(1.0).to_numpy()
+    y = np.asarray(y, dtype=float)
+    seasons = np.asarray(seasons)
+    leagues = np.asarray(leagues)
+    err = np.full(len(y), np.nan)
+    for season in sorted(pd.unique(seasons))[1:]:
+        fit, val = seasons < season, seasons == season
+        model = _forest(n_estimators=150).fit(X[fit], y[fit])
+        err[val] = np.abs(model.predict(X[val]) - y[val])
+    scored = ~np.isnan(err)
+    stats = pd.DataFrame({"league": leagues[scored], "err": err[scored]}).groupby("league")["err"].agg(["mean", "size"])
+    overall = float(np.nanmean(err))
+    shrunk = (stats["size"] * stats["mean"] + shrinkage * overall) / (stats["size"] + shrinkage)
+    lo, hi = shrunk.min(), shrunk.max()
+    factor = 1.0 + (shrunk - lo) / (hi - lo + 1e-8)
+    w = pd.Series(leagues).map(factor).fillna(1.0).to_numpy()
     return pd.Series(w / w.mean(), index=pd.Series(y).index)
 
 
@@ -200,6 +228,8 @@ def evaluate(name: str, family: str, description: str, y_true, y_pred, regions) 
         "rmse": card.rmse, "mae": card.mae, "r2": card.r2,
         "max_gap": card.max_signed_residual_gap, "max_mae_ratio": card.max_mae_ratio,
         "status": card.status,
+        "pred_sd": float(np.std(np.asarray(y_pred, float))),
+        "actual_sd": float(np.std(np.asarray(y_true, float))),
         "global_mean_residual": table.attrs["global_mean_residual"],
         "regions": _region_rows(table),
     }
@@ -236,18 +266,40 @@ def hierarchical_predict(X_train, y_train, regions_train, X_test, regions_test, 
     return pred, corrections
 
 
-def residual_balancer(oob_pred, y_train, regions_train, test_pred, regions_test):
-    """Post-processing: shift each region's predictions by its mean training residual.
+def residual_balancer(oob_pred, y_train, regions_train, test_pred, regions_test,
+                      shrinkage: float = BALANCER_SHRINKAGE):
+    """Post-processing: shift each region's predictions by its shrunk mean training residual.
 
-    Uses out-of-bag predictions so the correction reflects held-out error.
-    Note it needs the region *at prediction time*, i.e. it is explicit
-    disparate treatment - fine for an audit experiment, a legal question in
-    deployment.
+    Uses out-of-bag predictions so the correction reflects held-out error. The
+    shift is ``mean_residual * n / (n + shrinkage)``: a region with three
+    training rows gets almost none of its noisy offset, one with hundreds gets
+    nearly all of it. Note it needs the region *at prediction time*, i.e. it
+    is explicit disparate treatment - fine for an audit experiment, a legal
+    question in deployment. It also optimises the very statistic the verdict
+    reads, so its PASS is not independent evidence; ``balancer_stability``
+    checks whether the offsets it relies on repeat from season to season.
     """
     resid = pd.Series(np.asarray(y_train, dtype=float) - np.asarray(oob_pred, dtype=float))
-    correction = resid.groupby(np.asarray(regions_train)).mean()
+    stats = resid.groupby(np.asarray(regions_train)).agg(["mean", "size"])
+    correction = stats["mean"] * stats["size"] / (stats["size"] + shrinkage)
     shift = pd.Series(np.asarray(regions_test)).map(correction).fillna(0.0).to_numpy()
     return np.asarray(test_pred, dtype=float) + shift, correction
+
+
+def balancer_stability(oob_pred, y_train, regions_train, seasons_train, scale: float) -> list[dict]:
+    """Each region's mean out-of-bag residual in each training season, in M EUR.
+
+    The balancer assumes a region's offset is a stable property. If the per-
+    season offsets swing in sign or size, the correction is chasing noise.
+    """
+    df = pd.DataFrame({"resid": (np.asarray(y_train, float) - np.asarray(oob_pred, float)) * scale,
+                       "region": np.asarray(regions_train), "season": np.asarray(seasons_train)})
+    out = []
+    for (region, season), cell in df.groupby(["region", "season"]):
+        if len(cell) >= config.MIN_REPORTABLE:
+            out.append({"region": region, "season": int(season), "n": int(len(cell)),
+                        "mean_residual": float(cell["resid"].mean())})
+    return out
 
 
 # ---------------------------------------------------------------- diagnostics
@@ -480,7 +532,9 @@ def run_all(featured: pd.DataFrame, X: pd.DataFrame, split, agg) -> dict:
 
     # ---- pre-processing
     w_freq = inverse_frequency_weights(reg_tr, y_tr_def.to_numpy())
-    w_league = league_error_weights(X_tr, y_tr_def, featured.loc[tr, "League_from"].astype(str).to_numpy())
+    w_league = league_error_weights(X_tr.to_numpy(), y_tr_def.to_numpy(),
+                                    featured.loc[tr, "league_key_from"].astype(str).to_numpy(),
+                                    seasons.loc[tr].to_numpy())
 
     # ---- models
     primary = _forest(oob=True)
@@ -497,14 +551,17 @@ def run_all(featured: pd.DataFrame, X: pd.DataFrame, split, agg) -> dict:
     std = _forest(min_samples_leaf=1).fit(X_tr, y_tr_def)
     add("rf_standard", "In-processing", "Unregularised forest, min_samples_leaf=1, no weights.",
         reflate(std.predict(X_te)))
-    wtd = _forest(min_samples_leaf=1).fit(X_tr, y_tr_def, sample_weight=w_freq.to_numpy())
-    add("rf_weighted", "Pre-processing", "Inverse-frequency weights over Region x fee band.",
-        reflate(wtd.predict(X_te)))
+    wtd = _forest(min_samples_leaf=2).fit(X_tr, y_tr_def, sample_weight=w_freq.to_numpy())
+    add("rf_weighted", "Pre-processing",
+        f"Inverse-frequency weights over Region x fee band; regions under {config.MIN_SUPPORT} rows pooled, "
+        f"weights capped at {WEIGHT_CAP:.0f}x.", reflate(wtd.predict(X_te)))
     lw = _forest(min_samples_leaf=2).fit(X_tr, y_tr_def, sample_weight=w_league.to_numpy())
     add("rf_league_error_weighted", "Pre-processing",
-        "Weights 1-2 by each selling league's cross-validated error.", reflate(lw.predict(X_te)))
+        "Weights 1-2 by each selling league's rolling-origin error, shrunk toward the overall error.",
+        reflate(lw.predict(X_te)))
     cons = _forest(min_samples_leaf=5).fit(X_tr, y_tr_def)
-    add("rf_conservative", "In-processing", "Regularised forest, min_samples_leaf=5.",
+    add("rf_conservative", "Tuning", "Regularised forest, min_samples_leaf=5 (a tuning choice, not a fairness "
+        "method).",
         reflate(cons.predict(X_te)))
     hier_pred, hier_corr = hierarchical_predict(X_tr, y_tr_def.to_numpy(), reg_tr, X_te, reg_te,
                                                 w_freq.to_numpy())
@@ -514,7 +571,8 @@ def run_all(featured: pd.DataFrame, X: pd.DataFrame, split, agg) -> dict:
     bal_pred, bal_corr = residual_balancer(primary.oob_prediction_, y_tr_def, reg_tr,
                                            primary.predict(X_te), reg_te)
     add("residual_balancer", "Post-processing",
-        "Primary model, shifted by each region's mean out-of-bag training residual.", reflate(bal_pred))
+        f"Primary model, shifted by each region's out-of-bag training residual, shrunk by n / (n + "
+        f"{BALANCER_SHRINKAGE}).", reflate(bal_pred))
 
     # ---- diagnostics on the primary model
     frame = _analysis_frame(featured, te, y_te, primary_pred, reg_te)
@@ -534,6 +592,8 @@ def run_all(featured: pd.DataFrame, X: pd.DataFrame, split, agg) -> dict:
         "models": variants,
         "hierarchical_corrections": hier_corr,
         "balancer_corrections": {k: float(v) * holdout_scale for k, v in bal_corr.items()},
+        "balancer_stability": balancer_stability(primary.oob_prediction_, y_tr_def, reg_tr,
+                                                 seasons.loc[tr].to_numpy(), holdout_scale),
         "simpson": simpson_analysis(frame),
         "calibration": calibration_by_bin(y_te, primary_pred, reg_te),
         "conformal": conformal_by_region(primary.oob_prediction_, y_tr_def.to_numpy(), primary.predict(X_te),

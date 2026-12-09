@@ -37,7 +37,7 @@ from fta.techniques import evaluate, stratified_indices
 
 # Interventions already scored in ``fta.techniques.run_all``: (without, with).
 INTERVENTION_PAIRS = {
-    "inverse-frequency-weights": ("rf_standard", "rf_weighted"),
+    "inverse-frequency-weights": ("rf_season_deflated", "rf_weighted"),
     "league-error-weights": ("rf_season_deflated", "rf_league_error_weighted"),
     "conservative-forest": ("rf_season_deflated", "rf_conservative"),
     "hierarchical-model": ("rf_season_deflated", "hierarchical"),

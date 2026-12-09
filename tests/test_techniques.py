@@ -19,7 +19,7 @@ from fta.techniques import (
 def test_inverse_frequency_weights_equalise_region_mass():
     regions = np.array(["A"] * 80 + ["B"] * 20)
     y = np.tile(np.arange(1, 11, dtype=float), 10)
-    w = inverse_frequency_weights(regions, y)
+    w = inverse_frequency_weights(regions, y, min_group=10)
     assert w.mean() == pytest.approx(1.0)
     mass = pd.Series(w.to_numpy()).groupby(regions).sum()
     assert mass["A"] == pytest.approx(mass["B"], rel=0.05)
@@ -59,7 +59,7 @@ def test_residual_balancer_removes_training_offset():
     regions = np.array(["A"] * 5 + ["B"] * 5)
     y = np.array([10.0] * 5 + [20.0] * 5)
     oob = np.array([8.0] * 5 + [23.0] * 5)  # A under-predicted by 2, B over by 3
-    shifted, corr = residual_balancer(oob, y, regions, np.array([8.0, 23.0]), np.array(["A", "B"]))
+    shifted, corr = residual_balancer(oob, y, regions, np.array([8.0, 23.0]), np.array(["A", "B"]), shrinkage=0)
     assert corr["A"] == pytest.approx(2.0)
     assert corr["B"] == pytest.approx(-3.0)
     assert shifted.tolist() == pytest.approx([10.0, 20.0])
@@ -99,3 +99,35 @@ def test_stratified_indices_partition_rows():
     tr, te = stratified_indices(regions, rng.lognormal(2, 1, size=200))
     assert len(tr) + len(te) == 200
     assert not set(tr) & set(te)
+
+
+def test_residual_balancer_shrinks_thin_regions_toward_zero():
+    regions = np.array(["A"] * 5)
+    y = np.full(5, 10.0)
+    _, corr = residual_balancer(np.full(5, 8.0), y, regions, np.array([8.0]), np.array(["A"]), shrinkage=5)
+    assert corr["A"] == pytest.approx(1.0)  # 2.0 * 5 / (5 + 5)
+
+
+def test_inverse_frequency_weights_pool_tiny_regions_and_respect_the_cap():
+    regions = np.array(["A"] * 300 + ["B"] * 100 + ["C"])  # C is a single row
+    y = np.tile(np.arange(1, 6, dtype=float), 81)[:401]
+    w = inverse_frequency_weights(regions, y, min_group=30, cap=5.0)
+    assert w.max() <= 5.0 + 1e-9
+    assert w.mean() == pytest.approx(1.0)
+    # The lone C row is pooled, not handed the mass of a whole region.
+    assert w.iloc[-1] < 5.0 + 1e-9
+
+
+def test_league_error_weights_use_only_earlier_seasons_and_shrink():
+    from fta.techniques import league_error_weights
+
+    rng = np.random.default_rng(0)
+    n = 300
+    seasons = np.repeat([2015, 2016, 2017], 100)
+    X = rng.normal(size=(n, 3))
+    y = X[:, 0] + rng.normal(0, 0.1, n)
+    leagues = np.where(np.arange(n) % 2 == 0, "easy", "hard")
+    y[leagues == "hard"] += rng.normal(0, 3, (leagues == "hard").sum())
+    w = league_error_weights(X, y, leagues, seasons)
+    assert w.mean() == pytest.approx(1.0)
+    assert w[leagues == "hard"].mean() > w[leagues == "easy"].mean()
