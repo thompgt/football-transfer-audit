@@ -210,7 +210,7 @@ def main() -> int:
     # evidence of merit-based inputs. It is not: nationality can enter through
     # league and club. This measures how much of the residual gap each feature
     # actually carries.
-    print("\nProxy-leakage permutation test (how much of the max regional gap each feature carries):")
+    print("\nProxy-leakage test: drop-column refit and between-region permutation (how much of the max regional gap each feature carries):")
     # Uses the raw-fee model so predictions and residuals share one scale.
     # Refit-without-feature on the audited (deflated) model, with paired intervals,
     # plus a between- vs within-region permutation contrast (fta.proxy).

@@ -228,7 +228,7 @@ def stratified_split_diagnostic(regions, y, seasons, test_size: float = 0.30) ->
 # ---------------------------------------------------------- model evaluation
 def _region_rows(table: pd.DataFrame) -> list[dict]:
     cols = ["group", "n", "mean_residual", "residual_ci_low", "residual_ci_high",
-            "residual_gap", "gap_ci_low", "gap_ci_high", "gap_significant", "relative_gap",
+            "residual_gap", "gap_ci_low", "gap_ci_high", "gap_ci_level", "gap_significant", "relative_gap",
             "MAE", "mae_ratio", "verdict"]
     return table[cols].to_dict(orient="records")
 
