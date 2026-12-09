@@ -38,39 +38,44 @@ without wrecking predictive accuracy.
 > league strength from fees that included each row's own. With those leaks
 > closed ([Data leakage audit](#data-leakage-audit-and-model-selection)) the
 > verdict is **UNDETERMINED**: the model under-predicts South American players'
-> fees by 2.1 M EUR on average, above the 1.0 M EUR threshold, but on 32
-> held-out transfers the interval still contains the global mean. See also
+> fees by 2.6 M EUR more than everyone else's, above the 1.0 M EUR threshold,
+> but on 32 held-out transfers the adjusted interval of that gap still
+> contains zero. See also
 > [What changed, and why the headline moved](#what-changed-and-why-the-headline-moved).
 
 ![Fairness Audit](./fairness_audit.png)
 
 *Mean prediction residual (predicted - actual fee, in millions EUR) by player
 origin region on the held-out 2018 season, with 95% bootstrap confidence
-intervals over 1,000 resamples. Solid bars meet the declared minimum support of
-n >= 30; hatched grey bars do not and are marked inconclusive. The dashed line
-is the model's global mean residual -- **a bar is evidence of a regional
-disparity only if its interval excludes that line, and none of them do.***
+intervals (BCa) over 1,000 resamples. Solid bars meet the declared minimum
+support of n >= 30; hatched grey bars do not and are marked inconclusive. The
+dashed line is the model's global mean residual. The verdict compares each
+region with the rest of the holdout: **a region is evidence of a disparity only
+if the Bonferroni-adjusted interval of that gap excludes zero, and none do.***
 
 Computed by `scripts/run_audit.py`, read from `results/region_stats.json` by
 `viz.py`. Neither the figure nor the table below contains a transcribed number.
 
-| Region | n (2018 holdout) | Mean residual (M EUR) | 95% CI | Verdict |
-|---|---:|---:|---|---|
-| South America | 32 | -2.14 | [-5.80, +1.15] | conclusive |
-| Africa | 25 | -1.81 | [-5.73, +1.95] | inconclusive (n < 30) |
-| W. Europe | 109 | +0.75 | [-1.75, +2.53] | conclusive |
-| E. Europe | 17 | +1.36 | [-2.52, +4.97] | inconclusive (n < 30) |
+| Region | n (2018 holdout) | Mean residual (M EUR) | 95% CI | Gap vs rest | Adjusted CI (97.5%) | Verdict |
+|---|---:|---:|---|---:|---|---|
+| South America | 32 | -2.14 | [-6.53, +0.86] | -2.59 | [-7.65, +1.33] | conclusive |
+| Africa | 25 | -1.81 | [-7.76, +1.23] | -2.10 | [-8.88, +1.89] | inconclusive (n < 30) |
+| W. Europe | 109 | +0.75 | [-2.39, +2.23] | +1.70 | [-1.97, +4.91] | conclusive |
+| E. Europe | 17 | +1.36 | [-2.95, +4.64] | +1.48 | [-3.85, +5.35] | inconclusive (n < 30) |
 
 ("conclusive" means the group meets the declared minimum support of n >= 30,
 not that its residual is significant.) Global mean residual: **+0.02 M EUR**,
-so the model is calibrated overall. Read plainly:
+so the model is calibrated overall. Each group is compared with the *rest* of
+the holdout rather than with the overall mean, which West Europe (57% of the
+rows) largely sets; intervals are BCa, and the gap interval is widened for the
+two groups that count (Bonferroni, 97.5%). Read plainly:
 
 - **A regional gap is neither established nor ruled out.** The largest gap
-  between an adequately-powered group and the global mean is **2.16 M EUR**
-  (South America, under-predicted), more than twice the declared 1.0 M EUR
-  threshold, but its 95% interval contains the global mean. The audit verdict
-  is **UNDETERMINED**: this sample cannot tell the gap from noise. That is not
-  a pass.
+  between an adequately-powered group and the rest is **2.59 M EUR** (South
+  America, under-predicted; about 18% of the mean fee), more than twice the
+  declared 1.0 M EUR threshold, but its adjusted interval contains zero. The
+  audit verdict is **UNDETERMINED**: this sample cannot tell the gap from
+  noise. That is not a pass.
 - The direction is the one the original notebook claimed. South American and
   African players' fees are under-predicted (the model expected them to cost
   less than they did) and European players' slightly over-predicted. The
@@ -123,17 +128,21 @@ found him at his new European club instead. Richarlison (Fluminense to Watford,
 2017) is one of the players lost this way. **Any regional claim made on the
 survivors is conditional on that.** Full table in `results/attrition.csv`.
 
-**3. The regional gap runs through FIFA's ratings and status inputs, not an
-explicit nationality flag.** A permutation test -- shuffle one feature,
-remeasure the max regional residual gap -- finds the gap shrinks most when
-`Ability_Potential` (by 0.38 of 2.00 M EUR), `Log_Wage` (0.34),
-`Ability_Overall` (0.28) or `Intl_Reputation` (0.25) is shuffled. Shuffling
-the one explicit nationality input, `Home_Nation_Transfer`, does not shrink it.
-That is consistent with the limitation below: FIFA's ratings, wages and
-reputation scores are themselves judgements that may lag for players outside
-the big European leagues. (The test runs on the raw-fee comparison model,
-whose baseline gap is 2.00 M EUR; the primary model's is 2.16.) See
-`results/proxy_leakage.csv`.
+**3. The regional gap leans on FIFA's ratings and status inputs, not an
+explicit nationality flag, but no single input can be pinned down.** On the
+audited model, `src/fta/proxy.py` retrains without each feature and remeasures
+the largest region-vs-rest gap (2.59 M EUR), with a paired bootstrap interval
+over the same holdout rows. Dropping `Ability_Potential` removes the most
+(0.50 M EUR, interval -1.19 to +1.16), then `Ability_Overall` (0.38); no
+feature's interval excludes zero. A second measurement contrasts shuffling a
+feature across all regions with shuffling it within each region: both damage
+accuracy alike, so the difference isolates the gap that travels through the
+feature's *differences between regions*. It is largest for `Ability_Potential`
+(0.47), `Selling_Club_Strength` (0.24), `Intl_Reputation` (0.22) and
+`Log_Wage` (0.18), and near zero for the explicit `Home_Nation_Transfer`. That
+is consistent with the limitation below: FIFA's ratings, wages and reputation
+scores are themselves judgements that may lag for players outside the big
+European leagues. See `results/proxy_leakage.csv`.
 
 ## What changed, and why the headline moved
 
@@ -141,10 +150,10 @@ The previous version of this repository published these numbers:
 
 | Quantity | Previously published | Where it came from | Recomputed |
 |---|---|---|---|
-| South America mean residual | -1.30 M EUR (n=20) | hardcoded dict in `viz.py:12` | **-2.14 M EUR** (n=32), CI [-5.80, +1.15] |
+| South America mean residual | -1.30 M EUR (n=20) | hardcoded dict in `viz.py:12` | **-2.14 M EUR** (n=32), CI [-6.53, +0.86] |
 | "Other" region mean residual | +2.51 M EUR (n=14) | same dict | bucket dissolved -- it was mostly failed nationality joins |
 | Africa mean residual | -0.25 M EUR (n=11) | same dict | -1.81 M EUR (n=25), inconclusive |
-| Max signed residual gap | 3.80 M EUR | literal, `# From previous results` | **2.16 M EUR** (season-deflated), 2.00 (raw) |
+| Max signed residual gap | 3.80 M EUR | literal, `# From previous results` | **2.59 M EUR** vs the rest (season-deflated), 2.41 (raw) |
 | Max MAE ratio | 3.46 | literal | **1.17** (season-deflated), 1.16 (raw) |
 | Mitigated model RMSE | 10.99 | literal | **10.43** (season-deflated), 10.19 (raw) |
 | Verdict | FAIL / "Conditional Deployment" | driven by the literals above | **UNDETERMINED** |
@@ -178,12 +187,22 @@ Six changes account for the move, in rough order of impact:
    contract still came from after the move; league strength still included each
    row's own fee; and league labels pooled different countries. See the next
    section. This is the change that turned PASS into UNDETERMINED.
+7. **Each technique re-examined** (December 2026). The gap is now measured
+   against the rest of the holdout with BCa intervals, adjusted for the number
+   of groups tested (it was measured against an overall mean the largest
+   group dominates, which moved the headline from 2.16 to 2.59 M EUR without
+   changing a prediction). Prediction intervals scale with the fee; weights
+   are capped and small regions pooled; the balancer and league weights are
+   shrunk; Simpson flags need interval support; SHAP is interventional and
+   ALE replaces PDP/ICE; the shadow model and LIME report seed spread; the
+   proxy test refits the audited model; feature selection uses a one-SE rule.
+   Each is shown, with and without, on the dashboard's Techniques pages.
 
 **One caveat stated plainly:** the recomputed model is a Random Forest on a
 strict join and a temporal split, with features chosen by cross-validation
 inside the training seasons. It is not the notebook's `rf_weighted` on a
 one-hot matrix and a random split. The claim here is not "the old model's gap
-was 2.16 rather than 3.80" -- it is that the old numbers were never computed
+was 2.59 rather than 3.80" -- it is that the old numbers were never computed
 from any model at all, and that a correctly constructed version of the same
 audit finds a gap of the same sign that the current sample is too small to
 confirm.
@@ -218,14 +237,19 @@ validate 2017), so the 2018 holdout played no part in any choice.
   reputation, log wage at the selling club and an on-loan flag. Together they
   cut CV MAE from 7.69 to 7.20 M EUR.
 - *Dropped*: the hand-built xG/xA proxies (replaced by better inputs) and
-  `Passport_Premium`. Adding the passport flag back moves CV MAE by 0.3%,
-  inside the gap between folds; a nationality flag in an audited model needs
-  evidence to stay in, and there is none.
+  `Passport_Premium`. Adding the passport flag back scores within one
+  standard error of the best set; a nationality-derived input is never
+  auto-selected, since a flag in an audited model needs evidence to stay in.
+- *How the choice is made*: two folds give no usable fold-to-fold error, so
+  each candidate's MAE gets a paired standard error against the best over the
+  ~390 validation transfers. Candidates within one SE are tied; among them the
+  smallest region-vs-rest gap wins. The CSV marks both the rule's pick
+  (`selected`) and what the audit uses (`shipped`).
 - *Tried and rejected*: FIFA's six face attributes, a log target with smearing
-  correction (lower MAE on one fold, higher mean RMSE), a more regularised
-  forest and histogram gradient boosting. Extra trees scored 1% better than the
-  forest, inside fold noise; the forest stays because the explorer's conformal
-  interval is built from its out-of-bag residuals.
+  correction, a more regularised forest and histogram gradient boosting. At
+  the model stage the one-SE rule picks extra trees (within one SE of the
+  forest, with a smaller gap); the forest stays as a recorded decision, because
+  the out-of-bag conformal interval and the rest of the audit are built on it.
 
 On the holdout the selected model reaches **MAE 6.20 / RMSE 10.43 / R² 0.59**,
 against 6.92 / 11.01 / 0.54 for the leak-fixed ten factors, which the scorecard
@@ -239,9 +263,9 @@ keeps as `rf_ten_factors_deflated` for comparison.
 | **Data engineering** | Reading datasets straight out of zipped archives, Unicode/accent normalization of player names, fuzzy and tiered fallback joins (`fuzzywuzzy` + short-name/long-name/lastname-season matching) to link transfer records to FIFA rating tables across five FIFA editions. |
 | **Feature engineering** | A hand-designed 10-factor feature set (contract duration, age, buying-league strength, FIFA overall/potential, xG and xA proxies, passport premium, position, home-nation transfer), extended and pruned by cross-validation: as-of league and club strength on both sides of the deal (prior three seasons, shrunk toward the market), FIFA reputation, wage and loan status. |
 | **Modeling** | Leakage-safe preparation (pre-window FIFA edition, as-of aggregates, temporal split) and rolling-origin model selection inside the training seasons. `scikit-learn` `RandomForestRegressor` (standard, sample-weighted and conservative/regularized variants), a `LinearRegression` baseline, and a hierarchical global-model-plus-group-residual-model strategy. Evaluation with MAE / RMSE / R². |
-| **Fairness / responsible ML** | Signed-residual, MAE-gap and calibration-by-predicted-fee-bin metrics computed per group; inverse-frequency sample reweighting; stratified splits on Region × fee band; a single enforced minimum-support rule with 95% percentile bootstrap confidence intervals (`src/fta/fairness.py`); Simpson's paradox diagnostics; counterfactual "shadow model" region swaps; a permutation test for proxy leakage through non-sensitive features. |
+| **Fairness / responsible ML** | Signed-residual, MAE-gap and calibration-by-predicted-fee-bin metrics computed per group; capped inverse-frequency reweighting; stratified splits on Region × fee band; a single enforced minimum-support rule with BCa bootstrap intervals and a Bonferroni-adjusted group-vs-rest gap (`src/fta/fairness.py`); Simpson's paradox diagnostics with interval support; relative split-conformal intervals (`src/fta/conformal.py`); multi-seed "shadow model" region swaps; a drop-column refit and between-region permutation test for proxy leakage (`src/fta/proxy.py`); a proxy-aware nationality counterfactual. |
 | **Uncertainty quantification** | Conformal prediction producing calibrated 90% intervals, checked for consistent coverage across regions. |
-| **Explainability** | `shap` (TreeExplainer, beeswarm and dependence plots) and `lime` (`LimeTabularExplainer` in regression mode) for global and per-transfer explanations, plus PDP/ICE curves. |
+| **Explainability** | `shap` (interventional TreeExplainer against training rows, per feature and per group of correlated features) and `lime` (`LimeTabularExplainer`, averaged over five seeds with categorical inputs declared) for global and per-transfer explanations, plus accumulated local effects (ALE) curves. |
 | **Reproducibility** | Every published figure is computed by `scripts/run_audit.py` into `results/`, with pinned dependencies, a Dockerised run, checksummed inputs, and a CI check that fails if a committed number drifts from a live rerun. |
 | **Communication** | A written metrics plan, a stage-by-stage workflow document, annotated figures, and named real-player case studies used to sanity-check model behaviour. |
 
@@ -309,8 +333,10 @@ flowchart TD
 | `src/fta/leagues.py` | League-label disambiguation: country by club for shared labels, FIFA country spellings. |
 | `scripts/select_model.py` | Rolling-origin CV inside the training seasons for feature, target and model choice; writes `results/model_selection.csv`. |
 | `src/fta/explorer.py` | The explorer's model layer: reproduces the audit's primary model and adds conformal intervals, SHAP in M€ and counterfactuals. |
-| `src/fta/techniques.py` | The notebook's fairness techniques (reweighting, stratified split, forest variants, hierarchical model, residual balancer, Simpson grids, calibration, conformal coverage, shadow model, SHAP, PDP/ICE) rebuilt on the audit pipeline; written to `results/techniques.json`. |
-| `src/fta/impact.py` | What each technique changed: every technique scored with and without it on the same 2018 scorecard (the model rebuilt on a random split, on the post-move FIFA join, on raw fees, on the ten factors; each fairness intervention against the model it modifies; the verdict without bootstrap intervals; conformal against in-sample intervals). Written to `results/techniques.json` under `impact`. |
+| `src/fta/techniques.py` | The notebook's fairness techniques (reweighting, stratified split, forest variants, hierarchical model, residual balancer, Simpson grids, calibration, conformal coverage, shadow model, SHAP, ALE, recalibration) rebuilt on the audit pipeline; written to `results/techniques.json`. |
+| `src/fta/conformal.py` | Split-conformal helpers: relative scores and intervals that scale with the fee, coverage by fee band. |
+| `src/fta/proxy.py` | Proxy-leakage test: drop-column refit with paired bootstrap intervals and a between- vs within-region permutation contrast. |
+| `src/fta/impact.py` | What each technique changed: every technique scored with and without it on the same 2018 scorecard (the model rebuilt on a random split, on the post-move FIFA join, on raw fees, on the ten factors; each fairness intervention against the model it modifies; the verdict without bootstrap intervals; conformal against in-sample and constant-width intervals). Written to `results/techniques.json` under `impact`. |
 | `viz.py` | Generates the headline `fairness_audit.png` chart from the region-level residuals computed in the notebook audit. |
 | `notebooks/cleaned_model_pipeline.ipynb` | The canonical, fully documented audit pipeline (cleaning → feature engineering → fairness-aware modeling → Simpson's paradox diagnostics → explainability). See `docs/cleaned_model_pipeline_workflow.md` for a plain-English walkthrough of every stage. |
 | `notebooks/eda_transfers_ratings.ipynb`, `notebooks/adjusted_original_notebook.ipynb` | Exploratory analysis and the earlier/original pipeline the audit started from. |
@@ -356,11 +382,12 @@ The audit evaluates several model variants to identify the "sweet spot" between 
 > **Corrected.** That figure comes from the notebook's random 70/30 split.
 > `src/fta/techniques.py` re-runs every variant on the audit's pipeline (strict
 > join, 2015-17 / 2018 temporal split, deflated target) and the ranking does
-> not survive: on the 2018 holdout the largest regional gap is 2.16 M EUR for
-> the primary model, 2.31 for `rf_weighted`, 2.08 for the league-error-weighted
-> forest and 1.95 for `rf_conservative`, all UNDETERMINED. Only the two
-> variants that correct by region after fitting get under the threshold: the
-> hierarchical model (0.77) and the residual balancer (0.44), both PASS. Both
+> not survive: on the 2018 holdout the largest region-vs-rest gap is 2.59 M EUR
+> for the primary model, 2.72 for `rf_weighted` (weights capped at 5×), 2.52
+> for the league-error-weighted forest and 2.34 for `rf_conservative`, all
+> UNDETERMINED. Only the two variants that correct by region after fitting get
+> under the threshold: the hierarchical model (0.88) and the shrunk residual
+> balancer (0.98), both PASS. Both
 > use the region label at prediction time, which is a policy choice, not a
 > free fix. Reweighting also costs data: the largest inverse-frequency weight
 > is 47 times the smallest, and the effective sample size falls from 585 to
@@ -417,11 +444,13 @@ the opposite direction at high values. The nationality-linked flags
 > through correlated features — league, club, or the FIFA ratings themselves,
 > which are known to lag for players outside the major European leagues.
 >
-> The test the claim actually needs is a permutation test on the audited
-> quantity: shuffle each feature and remeasure the max regional residual gap.
-> On the leak-fixed primary model it shows the gap travelling through
-> `Ability_Potential`, `Log_Wage`, `Ability_Overall` and `Intl_Reputation`, the
-> FIFA judgements themselves, rather than through an explicit flag. A low SHAP
+> The test the claim actually needs measures the audited quantity directly:
+> retrain without each feature, remeasure the largest region-vs-rest gap, and
+> contrast shuffling a feature across regions with shuffling it within them.
+> On the leak-fixed primary model the between-region signal sits in
+> `Ability_Potential`, `Selling_Club_Strength`, `Intl_Reputation` and
+> `Log_Wage`, the FIFA judgements and status inputs, rather than in an
+> explicit flag, though no single drop-column interval excludes zero. A low SHAP
 > rank for a nationality flag clears nothing. Full table:
 > `results/proxy_leakage.csv`, generated by `scripts/run_audit.py`.
 >
@@ -474,7 +503,7 @@ position the feature is meant to capture.*
 > effect is large relative to anything. What can be said is that the model's
 > local approximation at this point assigns positive weight to two
 > nationality-linked flags — which is the kind of behaviour the audit exists to
-> flag and then test properly, which the permutation test above does.
+> flag and then test properly, which the proxy test above does.
 
 ##### Scenario 3: Superstar Juggernaut (Paul Pogba, 2016)
 
@@ -592,11 +621,11 @@ under a second, and the cache is rebuilt automatically when the data or
 | Page | What it shows |
 |---|---|
 | Scorecard | The computed verdict, thresholds, model comparison and audit protocol. |
-| Regional disparity | Per-region error with bootstrap intervals, the global mean and the threshold band. Small groups are marked inconclusive. |
+| Regional disparity | Per-region error with BCa intervals, the global mean and the threshold band, plus each region's gap to the rest with its adjusted interval. Small groups are marked inconclusive. |
 | Join bias | Surname-collision rate by region and join attrition by league or season. |
-| Proxy leakage | How much of the regional gap each feature carries when shuffled. |
-| Explore a prediction | Any matched transfer: predicted fee with an 80% conformal interval against the actual fee, plus SHAP, LIME and the raw inputs. Training-set transfers are flagged as in-sample. |
-| Counterfactual | The same transfer with only nationality changed, and the home-nation flag's effect across the 2018 holdout. |
+| Proxy leakage | How much of the regional gap each feature carries: drop-column refit with paired intervals, and the between-region permutation effect. |
+| Explore a prediction | Any matched transfer: predicted fee with an 80% conformal interval (scaled to the fee) against the actual fee, plus interventional SHAP, multi-seed LIME with its spread, and the raw inputs. Training-set transfers are flagged as in-sample. |
+| Counterfactual | The same transfer with nationality changed, flags only and with wage and reputation re-mapped to the target region, plus the home-nation flag's effect across the 2018 holdout. |
 | Techniques | What each technique changed. An overview charts every technique's effect (largest regional gap and RMSE, without → with, on the same 2018 scorecard), and each of 15 techniques has its own page at `/techniques/<slug>` (e.g. `/techniques/leak-free-fifa`, `/techniques/verdict-rule`): where it acts in the pipeline, the model with and without it per region, the role it played in words generated from those numbers, and how it works (formula, code, charts). Join bias, proxy leakage and the nationality flip keep their own pages. |
 | Model card | Intended use, non-use, limitations, data terms and provenance. |
 
