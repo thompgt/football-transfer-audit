@@ -131,3 +131,21 @@ def test_league_error_weights_use_only_earlier_seasons_and_shrink():
     w = league_error_weights(X, y, leagues, seasons)
     assert w.mean() == pytest.approx(1.0)
     assert w[leagues == "hard"].mean() > w[leagues == "easy"].mean()
+
+
+def test_paradox_grid_does_not_support_a_reversal_built_on_noise():
+    rng = np.random.default_rng(2)
+    df = pd.DataFrame({"g": ["G"] * 60, "s": ["s1", "s2", "s3"] * 20,
+                       "residual": rng.normal(0, 10, 60)})
+    out = paradox_grid(df, "g", "s", min_global=10, min_within=5)
+    assert not out["supported_reversal"].any()
+
+
+def test_linear_recalibration_recovers_a_compressed_slope():
+    from fta.techniques import linear_recalibration
+
+    y = np.linspace(1, 10, 200)
+    oob = 5.5 + 0.5 * (y - 5.5)  # predictions squeezed toward the middle
+    a, b = linear_recalibration(oob, y)
+    assert b == pytest.approx(2.0)
+    assert a + b * 5.5 == pytest.approx(5.5)

@@ -34,7 +34,7 @@ from sklearn.ensemble import RandomForestRegressor
 from sklearn.model_selection import train_test_split
 
 from fta import config
-from fta.fairness import CONCLUSIVE, build_scorecard, group_residual_table
+from fta.fairness import CONCLUSIVE, bootstrap_ci, build_scorecard, group_residual_table
 
 N_FEE_BANDS = 5
 HIERARCHY_MIN_GROUP = 80  # training rows a region needs for its own residual model
@@ -310,7 +310,13 @@ def paradox_grid(df: pd.DataFrame, group_col: str, strata_col: str,
     For each group with at least ``min_global`` rows, the share of its strata
     cells (each with ``min_within`` rows or more) whose mean residual has the
     same sign as the group's overall mean. Below 0.5 means the overall sign
-    reverses in most strata: a possible Simpson's paradox.
+    reverses in most strata: a *possible* Simpson's paradox.
+
+    Signs of means over six transfers flip on noise, so a flag is also tested:
+    ``supported_reversal`` needs the group's overall interval to exclude zero
+    (otherwise its sign is not established) and at least one opposite-sign
+    cell whose interval excludes zero, Bonferroni-adjusted over the group's
+    cells.
     """
     glob = df.groupby(group_col, observed=True)["residual"].agg(["count", "mean"])
     within = (df.groupby([strata_col, group_col], observed=True)["residual"]
@@ -324,10 +330,22 @@ def paradox_grid(df: pd.DataFrame, group_col: str, strata_col: str,
         if cells.empty:
             continue
         share = float((np.sign(cells["mean"]) == np.sign(row["mean"])).mean())
+        _, g_lo, g_hi = bootstrap_ci(df.loc[df[group_col] == g, "residual"])
+        sign_established = bool(g_lo > 0 or g_hi < 0)
+        level = 1 - (1 - config.CONFIDENCE_LEVEL) / len(cells)
+        clear_flips = 0
+        for _, c in cells.iterrows():
+            if np.sign(c["mean"]) == np.sign(row["mean"]):
+                continue
+            vals = df.loc[(df[group_col] == g) & (df[strata_col] == c[strata_col]), "residual"]
+            _, lo, hi = bootstrap_ci(vals, confidence=level)
+            clear_flips += int(lo > 0 or hi < 0)
         rows.append({"group_col": group_col, "strata_col": strata_col, "group_value": str(g),
                      "n_global": int(row["count"]), "global_mean_residual": float(row["mean"]),
                      "n_strata": int(len(cells)), "same_sign_share": share,
-                     "possible_paradox": share < 0.5})
+                     "possible_paradox": share < 0.5,
+                     "sign_established": sign_established, "clear_reversals": clear_flips,
+                     "supported_reversal": bool(share < 0.5 and sign_established and clear_flips > 0)})
     return pd.DataFrame(rows)
 
 
@@ -339,7 +357,11 @@ def _quantile_labels(values, q: int = 5) -> pd.Series:
 
 
 def simpson_analysis(frame: pd.DataFrame) -> dict:
-    pairs = [("Region", "Predicted fee"), ("Region", "Actual fee"), ("Region", "League tier"),
+    # No stratifier built from the actual fee: residual = predicted - actual, so
+    # within the cheapest actual-fee band almost every residual is positive and
+    # within the dearest almost every one negative, by regression to the mean.
+    # A "reversal" across actual-fee strata is mechanical, not a finding.
+    pairs = [("Region", "Predicted fee"), ("Region", "League tier"),
              ("Age", "Predicted fee"), ("Position", "Predicted fee"), ("League tier", "Predicted fee")]
     grids = [paradox_grid(frame, g, s) for g, s in pairs]
     detail = pd.concat([g for g in grids if not g.empty], ignore_index=True)
@@ -358,7 +380,11 @@ def simpson_analysis(frame: pd.DataFrame) -> dict:
 
 
 def calibration_by_bin(y_true, y_pred, regions, q: int = 5) -> list[dict]:
-    """Mean predicted vs mean actual per predicted-fee quintile, overall and per conclusive region."""
+    """Mean predicted vs mean actual per predicted-fee quintile, overall and per conclusive region.
+
+    Each point carries a BCa interval on its mean actual fee, so a region's
+    curve leaving the diagonal can be told from six transfers' worth of noise.
+    """
     df = pd.DataFrame({"y": np.asarray(y_true, float), "p": np.asarray(y_pred, float),
                        "region": np.asarray(regions)})
     df["bin"] = pd.qcut(df["p"], q=q, labels=False, duplicates="drop")
@@ -367,9 +393,25 @@ def calibration_by_bin(y_true, y_pred, regions, q: int = 5) -> list[dict]:
     big = big[big >= config.MIN_SUPPORT].index
     for label, sub in [("All", df)] + [(r, df[df["region"] == r]) for r in big]:
         for b, cell in sub.groupby("bin"):
+            _, lo, hi = bootstrap_ci(cell["y"])
             rows.append({"group": label, "bin": int(b), "n": int(len(cell)),
-                         "mean_pred": float(cell["p"].mean()), "mean_actual": float(cell["y"].mean())})
+                         "mean_pred": float(cell["p"].mean()), "mean_actual": float(cell["y"].mean()),
+                         "actual_ci_low": lo, "actual_ci_high": hi})
     return rows
+
+
+def linear_recalibration(oob_pred, y_train) -> tuple[float, float]:
+    """``(intercept, slope)`` of ``y ~ a + b * f_oob(x)`` on the training seasons (deflated units).
+
+    A forest pulls predictions toward the middle: cheap transfers over-priced,
+    dear ones under-priced, for every region alike. Regressing the actual
+    (deflated) fee on the out-of-bag prediction measures that slope without
+    touching the holdout; applying ``a + b * f(x)`` stretches predictions back
+    out. It is region-blind, so unlike the balancer it treats every player by
+    the same rule.
+    """
+    b, a = np.polyfit(np.asarray(oob_pred, float), np.asarray(y_train, float), 1)
+    return float(a), float(b)
 
 
 # ---------------------------------------------------------------- uncertainty
@@ -506,7 +548,6 @@ def _analysis_frame(featured, idx, y, pred, regions) -> pd.DataFrame:
     frame = pd.DataFrame({"Region": np.asarray(regions), "residual": np.asarray(pred) - np.asarray(y),
                           "y": np.asarray(y), "pred": np.asarray(pred)}, index=idx)
     frame["Predicted fee"] = _quantile_labels(frame["pred"]).to_numpy()
-    frame["Actual fee"] = _quantile_labels(frame["y"]).to_numpy()
     frame["Age"] = pd.cut(sub["Age_Feature"], bins=AGE_BINS, labels=AGE_LABELS, include_lowest=True).astype(str)
     frame["Position"] = sub["Position_Feature"].map(POSITION_LABELS).fillna("Other")
     tier = pd.qcut(sub["league_median_fee_to"].rank(method="first"), q=3,
@@ -574,6 +615,12 @@ def run_all(featured: pd.DataFrame, X: pd.DataFrame, split, agg) -> dict:
         f"Primary model, shifted by each region's out-of-bag training residual, shrunk by n / (n + "
         f"{BALANCER_SHRINKAGE}).", reflate(bal_pred))
 
+    rec_a, rec_b = linear_recalibration(primary.oob_prediction_, y_tr_def.to_numpy())
+    rec_pred = np.clip(rec_a + rec_b * primary.predict(X_te), 0, None)
+    add("recalibrated", "Post-processing",
+        f"Primary model, stretched by a region-blind linear recalibration fitted on out-of-bag predictions "
+        f"(slope {rec_b:.2f}).", reflate(rec_pred))
+
     # ---- diagnostics on the primary model
     frame = _analysis_frame(featured, te, y_te, primary_pred, reg_te)
 
@@ -596,6 +643,7 @@ def run_all(featured: pd.DataFrame, X: pd.DataFrame, split, agg) -> dict:
                                                  seasons.loc[tr].to_numpy(), holdout_scale),
         "simpson": simpson_analysis(frame),
         "calibration": calibration_by_bin(y_te, primary_pred, reg_te),
+        "recalibration": {"intercept": rec_a, "slope": rec_b},
         "conformal": conformal_by_region(primary.oob_prediction_, y_tr_def.to_numpy(), primary.predict(X_te),
                                          scale_te, y_te, reg_te),
         "shadow": shadow_counterfactual(X_tr, y_tr_def, reg_tr, X_te, reg_te, scale_te,

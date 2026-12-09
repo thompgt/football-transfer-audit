@@ -42,6 +42,7 @@ INTERVENTION_PAIRS = {
     "conservative-forest": ("rf_season_deflated", "rf_conservative"),
     "hierarchical-model": ("rf_season_deflated", "hierarchical"),
     "residual-balancer": ("rf_season_deflated", "residual_balancer"),
+    "recalibration": ("rf_season_deflated", "recalibrated"),
 }
 
 
