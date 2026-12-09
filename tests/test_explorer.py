@@ -80,3 +80,22 @@ def test_shap_contributions_are_additive_in_euros(explorer):
     # rows: within 1,000 EUR on fees of tens of millions.
     np.testing.assert_allclose(contribs.sum(axis=1).to_numpy() + base,
                                explorer.predict(explorer.X.loc[idx], seasons), atol=1e-3)
+
+
+def test_proxy_counterfactual_moves_status_inputs_to_the_target_region(explorer):
+    idx = explorer.split.test_idx[0]
+    row = explorer.df.loc[idx]
+    target = "Ghana" if row["Region"] != "Africa" else "France"
+    _, notes = explorer.proxy_counterfactual(row, target, explorer.features)
+    assert notes["target_region"] != notes["source_region"]
+    assert set(notes["mapped"]) == {"Log_Wage", "Intl_Reputation"}
+    same, same_notes = explorer.proxy_counterfactual(row, row["Nationality"], explorer.features)
+    assert same_notes["mapped"] == {}
+
+
+def test_lime_explanation_reports_seed_spread(explorer):
+    idx = explorer.split.test_idx[0]
+    out = explorer.lime_explanation(explorer.X.loc[[idx]], explorer.df.loc[idx, "Season_transferred"],
+                                    seeds=(0, 1), num_samples=500)
+    assert set(out.columns) >= {"weight", "weight_sd", "top_k_share"}
+    assert (out["weight_sd"] >= 0).all()

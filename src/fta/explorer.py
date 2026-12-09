@@ -37,6 +37,11 @@ from fta.pipeline import FEATURE_SETS, build_dataset
 
 DEFAULT_CACHE_DIR = REPO_ROOT / ".cache"
 INTERVAL_LEVEL = 0.80
+# Inputs that carry region signal (the proxy test points at them); moved by
+# quantile mapping in ``proxy_counterfactual``.
+PROXY_FEATURES = ("Log_Wage", "Intl_Reputation")
+CATEGORICAL_FEATURES = ("Position_Feature", "On_Loan", "Home_Nation_Transfer", "Passport_Premium")
+LIME_SEEDS = (0, 1, 2, 3, 4)
 PRIMARY_FEATURE_SET = "extended"
 # Chosen on rolling-origin CV inside the training seasons (scripts/select_model.py).
 RF_PARAMS = dict(n_estimators=300, max_features="sqrt", min_samples_leaf=2)
@@ -145,6 +150,90 @@ class Explorer:
                 country = league_country(row.get("League_to"), row.get("Team_to"))
             out["Home_Nation_Transfer"] = float(country == nationality)
         return out
+
+    def proxy_counterfactual(self, row: pd.Series, nationality: str, features) -> tuple[pd.Series, dict]:
+        """Explicit flags as in ``nationality_features``, plus status proxies re-mapped by region.
+
+        Nationality does not only switch a flag: in this market a player's
+        wage and FIFA reputation differ by origin region. This counterfactual
+        moves each ``PROXY_FEATURES`` value to the *same percentile* of the
+        target region's training distribution (quantile mapping), so a player
+        at his own region's 70th wage percentile gets the target region's
+        70th. It is a path-specific counterfactual under a stated assumption
+        (proxies follow region at a fixed within-region rank), not a causal
+        estimate. Regions with fewer than ``MIN_SUPPORT`` training rows are
+        not mapped, and the returned notes say so.
+        """
+        from fta.regions import to_region
+
+        out = self.nationality_features(row, nationality, features)
+        source, target = row.get("Region"), to_region(nationality)
+        train = self.df.loc[self.split.train_idx]
+        notes = {"source_region": source, "target_region": target, "mapped": {}, "skipped": None}
+        if source == target:
+            notes["skipped"] = "same region: no proxy shift"
+            return out, notes
+        sizes = train["Region"].value_counts()
+        if sizes.get(source, 0) < config.MIN_SUPPORT or sizes.get(target, 0) < config.MIN_SUPPORT:
+            notes["skipped"] = (f"fewer than {config.MIN_SUPPORT} training transfers in "
+                                f"{source if sizes.get(source, 0) < config.MIN_SUPPORT else target}")
+            return out, notes
+        X_train = self.X.loc[self.split.train_idx]
+        for f in PROXY_FEATURES:
+            if f not in out.index:
+                continue
+            src = X_train.loc[(train["Region"] == source).to_numpy(), f].to_numpy()
+            tgt = X_train.loc[(train["Region"] == target).to_numpy(), f].to_numpy()
+            pct = float((src < out[f]).mean() + 0.5 * (src == out[f]).mean())
+            new = float(np.quantile(tgt, min(max(pct, 0.0), 1.0)))
+            notes["mapped"][f] = {"from": float(out[f]), "to": new, "percentile": pct}
+            out[f] = new
+        return out, notes
+
+    def lime_explanation(self, X_row: pd.DataFrame, season, seeds=LIME_SEEDS, num_samples: int = 2000,
+                         top_k: int = 5) -> pd.DataFrame:
+        """LIME weights in M EUR, averaged over several seeds, with their spread.
+
+        LIME samples perturbations at random, so one seed can rank features
+        differently from the next; a single fixed seed hides that. Binary and
+        ordinal inputs are declared categorical so they are not cut into
+        quartiles. Returns one row per feature: mean weight, standard deviation
+        across seeds, and the share of seeds in which it made the top ``top_k``.
+        """
+        from lime.lime_tabular import LimeTabularExplainer
+
+        X_train = self.X.loc[self.split.train_idx, self.features]
+        cats = [i for i, f in enumerate(self.features) if f in CATEGORICAL_FEATURES]
+        row = X_row[self.features].to_numpy(dtype=float)[0]
+        scale = float(self.season_scale([season])[0])
+
+        def predict(a):
+            return self.model.predict(pd.DataFrame(a, columns=self.features))
+
+        weights, labels, tops = [], {}, []
+        for seed in seeds:
+            explainer = LimeTabularExplainer(X_train.values, feature_names=self.features, mode="regression",
+                                             categorical_features=cats, random_state=seed)
+            exp = explainer.explain_instance(row, predict, num_features=len(self.features), num_samples=num_samples)
+            # as_list() carries the signed weight of each rule as LIME reports it;
+            # as_map() lists the same rules in the same order but, for discretised
+            # features, with the opposite sign. Take indices from one, weights
+            # from the other.
+            order = [i for i, _ in exp.as_map()[next(iter(exp.as_map()))]]
+            w = {}
+            for (rule, weight), i in zip(exp.as_list(), order):
+                labels.setdefault(i, rule)
+                w[i] = weight
+            weights.append([w.get(i, 0.0) * scale for i in range(len(self.features))])
+            tops.append(set(sorted(w, key=lambda i: -abs(w[i]))[:top_k]))
+        weights = np.asarray(weights)
+        return pd.DataFrame({
+            "feature": self.features,
+            "rule": [labels.get(i, f) for i, f in enumerate(self.features)],
+            "weight": weights.mean(axis=0),
+            "weight_sd": weights.std(axis=0),
+            "top_k_share": [float(np.mean([i in t for t in tops])) for i in range(len(self.features))],
+        })
 
     def nationality_flags(self) -> list:
         return [f for f in ("Passport_Premium", "Home_Nation_Transfer") if f in self.features]
