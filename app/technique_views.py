@@ -143,8 +143,8 @@ def _frontier(tech: dict, scheme: str):
             "error gap without wrecking accuracy? Every variant below is trained on the same 2015-17 rows and "
             "judged on the same 2018 holdout with the same scorecard, so the points are directly comparable. "
             "Bottom-left is the sweet spot.",
-            code="max gap = max over conclusive regions |mean residual(region) − mean residual(all)|\n"
-                 "verdict  = FAIL only if a gap > threshold AND its 95% CI excludes the global mean",
+            code="max gap = max over conclusive regions |mean residual(region) − mean residual(rest)|\n"
+                 "verdict  = FAIL only if a gap > threshold AND its adjusted BCa interval excludes zero",
             where="fta.techniques.run_all · notebook cells 34, 42, 54",
         ),
         _two(_graph(fig), _graph(dots), (7, 5)),
@@ -164,7 +164,7 @@ def _frontier_note(models: list[dict]):
             f"across {len(models)} variants; verdicts: {', '.join(sorted(statuses))}. ")
     if "FAIL" not in statuses and primary["status"] == "PASS":
         text += ("No variant produces a FAIL: the primary model has no supported disparity to fix, and no "
-                 "intervention creates one whose interval excludes the global mean. ")
+                 "intervention creates one whose adjusted interval excludes zero. ")
     elif "FAIL" not in statuses:
         fixed = [MODEL_NAMES.get(m["model"], m["model"]) for m in models if m["status"] == "PASS"]
         text += (f"The primary model is {primary['status']}: its gap of {fmt_meur(primary['max_gap'], digits=2)} "
@@ -224,11 +224,14 @@ def _reweighting(tech: dict, scheme: str):
     return dmc.Stack([
         how_it_works(
             "Two pre-processing reweightings from the notebook. Inverse-frequency weights (cell 30) give every "
-            "region, and every fee quintile, the same total mass in the forest's split criterion, so a "
-            "plentiful group cannot dominate the fit. League-error weights (cell 22) instead run a 3-fold "
-            "cross-validated forest and up-weight selling leagues where it errs most.",
-            code="inverse frequency:  w_i = 1 / ( P(region_i) · P(feeband_i) ),  w ← w / mean(w)\n"
-                 "league error:       w_i = 1 + (MAE_league(i) − min) / (max − min),  w ← w / mean(w)\n"
+            "region, and every fee quintile, more equal mass in the forest's split criterion, so a plentiful "
+            "group cannot dominate the fit. Regions with fewer than 30 training rows are pooled into one group "
+            "first, and weights are capped at 5× the mean: uncapped, a handful of Asian and American transfers "
+            "carried up to 47× the weight of a West European one. League-error weights (cell 22) up-weight "
+            "selling leagues where the model errs most, measured with rolling-origin errors (fit on earlier "
+            "seasons, score the next) and shrunk toward the overall error for leagues with few rows.",
+            code="inverse frequency:  w_i = 1 / ( P(pooled region_i) · P(feeband_i) ),  clip(w / mean(w), ≤ 5)\n"
+                 "league error:       MAE*_L = (n_L·MAE_L + k·MAE) / (n_L + k),  w_i = 1 + scaled MAE*_L,  k = 10\n"
                  "effective n (Kish): n_eff = (Σ w_i)² / Σ w_i²",
             where="fta.techniques.inverse_frequency_weights · league_error_weights",
         ),
@@ -237,10 +240,10 @@ def _reweighting(tech: dict, scheme: str):
              section("What each row weighs", "Every training row, one dot.", _graph(spread))),
         callout(
             "The price of equal mass",
-            f"Equalising region mass hands each of the smallest regions' rows a weight of up to "
-            f"{rw['max_weight']:.0f}×, so a handful of transfers steer as much of the fit as hundreds of West "
-            f"European ones. The effective sample size falls from {rw['n']} to about {rw['effective_n']:.0f}: "
-            "the model is fairer in intent and noisier in fact. League-error weights are far gentler "
+            f"Even after pooling small regions and capping at {rw['max_weight']:.0f}×, equalising mass cuts the "
+            f"effective sample size from {rw['n']} to about {rw['effective_n']:.0f}: the model is fairer in intent "
+            "and noisier in fact. The comparison on the impact page is now against the audited model, so the "
+            "weights are the only thing that changes. League-error weights are far gentler "
             f"(n_eff ≈ {lw['effective_n']:.0f}).",
             "warn",
         ),
@@ -366,11 +369,14 @@ def _hierarchy(tech: dict, scheme: str):
             "Two ways to let the model treat regions differently on purpose. The hierarchical model (cell 42) "
             "fits a weighted global forest, then a small residual forest for each region with at least 80 "
             "training rows, and adds its correction at prediction time. The residual balancer (cell 54) is "
-            "post-processing: shift every prediction by its region's mean training residual. Both now learn from "
+            "post-processing: shift every prediction by its region's mean training residual, shrunk toward zero "
+            "by n / (n + 30) so a region with 15 rows gets a third of its raw offset. Both learn from "
             "out-of-bag residuals: the notebook used in-sample residuals, which for a random forest are close "
-            "to zero and say almost nothing about held-out error.",
+            "to zero and say almost nothing about held-out error. Note that the balancer optimises the very "
+            "statistic the audit scores (mean residual by region), so its PASS is close to true by construction "
+            "and says little on its own.",
             code="hierarchical:  ŷ = f_global(x) + g_region(x),   g_region fit on (y − f_global^OOB) for n_region ≥ 80\n"
-                 "balancer:      ŷ = f(x) + mean_{i∈region, train}( y_i − f^OOB(x_i) )",
+                 "balancer:      ŷ = f(x) + n_r/(n_r + 30) · mean_{i∈region, train}( y_i − f^OOB(x_i) )",
             where="fta.techniques.hierarchical_predict · residual_balancer",
         ),
         _two(section("Region errors: primary vs hierarchical vs balancer",
@@ -452,16 +458,22 @@ def _simpson(tech: dict, scheme: str):
         how_it_works(
             "A group's overall error can mislead when it is a mix of strata that pull in different directions: "
             "the textbook Simpson's paradox. For every pairing of a grouping (region, age, position, league tier) "
-            "with a stratifier (predicted fee, actual fee, league tier), the check counts how many of the group's "
-            "strata (n ≥ 6 each) have the same sign as the group overall. Under half means the headline sign "
-            "describes a minority of the group.",
+            "with a stratifier (predicted fee, league tier), the check counts how many of the group's strata "
+            "(n ≥ 6 each) have the same sign as the group overall. Under half flags a possible reversal. Actual "
+            "fee is no longer a stratifier: stratifying residuals by the outcome builds in regression to the mean "
+            "(cheap transfers are over-predicted, dear ones under-predicted, for every group). A flag counts as a "
+            "supported reversal only if the overall sign is itself established (its interval excludes zero) and "
+            "at least one stratum's BCa interval, Bonferroni-adjusted over cells, excludes zero on the other side.",
             code="same_sign_share(g) = mean over strata s of [ sign(mean_resid(g, s)) == sign(mean_resid(g)) ]\n"
-                 "possible paradox  ⇔  same_sign_share < 0.5      (groups with n ≥ 12, cells with n ≥ 6)",
+                 "possible paradox  ⇔  same_sign_share < 0.5      (groups with n ≥ 12, cells with n ≥ 6)\n"
+                 "supported reversal ⇔ possible ∧ 0 ∉ CI(group) ∧ ∃ s: CI_adj(g, s) on the opposite side of 0",
             where="fta.techniques.paradox_grid · notebook cells 38, 40",
         ),
         dmc.SimpleGrid([
             stat_tile("Group × strata checks", str(len(detail))),
-            stat_tile("Possible paradoxes", str(flags), "same-sign share below 50%"),
+            stat_tile("Possible paradoxes", str(flags),
+                      f"same-sign share below 50% · {sum(bool(d.get('supported_reversal')) for d in detail)} "
+                      "supported by intervals"),
             stat_tile("Lowest agreement", fmt_pct(min(d["same_sign_share"] for d in detail), 0),
                       "a check flags only below 50%"),
         ], cols={"base": 1, "sm": 3}, spacing="md"),
@@ -482,8 +494,14 @@ def _simpson_note(sim: dict, detail: list[dict], flags: int, n_test: int):
                        key=lambda h: h["strata"])
         if len(cells) >= 4:
             pattern.append((g, cells[0]["mean_residual"] > 0 and cells[-1]["mean_residual"] < 0))
-    title = "No reversals on the holdout" if flags == 0 else f"{flags} possible reversal(s)"
+    supported = [d for d in detail if d.get("supported_reversal")]
+    title = ("No reversals on the holdout" if flags == 0 else
+             f"{flags} possible reversal(s), {len(supported)} supported by intervals")
     text = (f"{len(detail) - flags} of {len(detail)} checks keep the overall sign in most strata. ")
+    if flags and not supported:
+        text += ("The flagged checks fail the interval test: either the group's overall sign is not itself "
+                 "established, or no stratum differs from zero once intervals are adjusted for the number of "
+                 "cells. They describe noise in small cells, not a hidden pattern. ")
     same = [g for g, ok in pattern if ok]
     if same:
         names = same[0] if len(same) == 1 else ", ".join(same[:-1]) + " and " + same[-1]
@@ -492,7 +510,7 @@ def _simpson_note(sim: dict, detail: list[dict], flags: int, n_test: int):
                  "region-specific pattern. ")
     text += (f"The flip side: {thin} of {len(heat)} region × quintile cells have fewer than {sim['min_within']} of "
              f"the {n_test} holdout transfers, so this check has little power to find a subtle paradox.")
-    return callout(title, text, "info" if flags == 0 else "warn")
+    return callout(title, text, "warn" if supported else "info")
 
 
 # --------------------------------------------------------------- calibration
@@ -510,6 +528,11 @@ def _calibration(tech: dict, scheme: str):
         fig.add_trace(go.Scatter(
             x=[c["mean_pred"] for c in pts], y=[c["mean_actual"] for c in pts], mode="lines+markers",
             name=g, line={"color": colors[g], "width": 3 if g == "All" else 2},
+            error_y={"type": "data", "symmetric": False,
+                     "array": [max((c.get("actual_ci_high") or c["mean_actual"]) - c["mean_actual"], 0) for c in pts],
+                     "arrayminus": [max(c["mean_actual"] - (c.get("actual_ci_low") or c["mean_actual"]), 0)
+                                    for c in pts],
+                     "color": colors[g], "thickness": 1, "width": 3} if g == "All" else None,
             marker={"size": [max(7, min(18, c["n"] / 3)) for c in pts], "color": colors[g],
                     "line": {"color": t["surface"], "width": 1}},
             customdata=[[c["bin"] + 1, c["n"]] for c in pts],
@@ -609,11 +632,14 @@ def _conformal(tech: dict, scheme: str):
         how_it_works(
             "Split-conformal prediction turns a point estimate into an interval with a finite-sample coverage "
             "guarantee. The forest's out-of-bag residuals on 2015-17 act as the calibration set (no data is "
-            "spent on a separate split); the radius is their conformal quantile, applied in deflated units and "
-            "reflated per season, then clipped at zero. Fairness asks the next question: is the promised "
-            "coverage kept for every region, or bought by over-covering some and under-covering others?",
-            code="r = quantile_{⌈(n+1)(1−α)⌉/n}( |y_i − f^OOB(x_i)| )      over training rows (deflated)\n"
-                 "C(x) = [ max(0, f(x) − r),  f(x) + r ] × season_scale",
+            "spent on a separate split). Fee errors grow with the fee, so the score is the relative error "
+            "|y − f| / f and the interval is a percentage of the prediction: narrow for a 5 M€ player, wide for "
+            "a 60 M€ one. A constant ± band over-covered cheap players, covered about two thirds of the most "
+            "expensive fifth and put the lower bound at 0 € for 138 of 191 transfers. Fairness asks the next "
+            "question: is the promised coverage kept for every region, or bought by over-covering some and "
+            "under-covering others?",
+            code="r = quantile_{⌈(n+1)(1−α)⌉/n}( |y_i − f^OOB(x_i)| / f^OOB(x_i) )      training rows (deflated)\n"
+                 "C(x) = [ f(x)·(1 − r),  f(x)·(1 + r) ] × season_scale      (lower end clipped at 0)",
             where="fta.techniques.conformal_by_region · fta.explorer (80% interval in Explore)",
         ),
         tiles,
@@ -661,42 +687,61 @@ def _shadow(tech: dict, scheme: str):
     hist.update_yaxes(showgrid=False)
 
     ci = go.Figure()
-    rows = [r for r in sh["by_region"] if r["n"] >= 5]
-    ci.add_trace(go.Scatter(
-        x=[r["mean_premium"] for r in rows], y=[r["region"] for r in rows], mode="markers",
-        marker={"size": 14, "color": [t["primary"] if str(r["verdict"]).startswith("conclusive") else t["muted"]
-                                      for r in rows]},
-        error_x={"type": "data", "symmetric": False,
-                 "array": [r["ci_high"] - r["mean_premium"] for r in rows],
-                 "arrayminus": [r["mean_premium"] - r["ci_low"] for r in rows], "color": t["text_secondary"]},
-        customdata=[[r["n"], r["verdict"]] for r in rows],
-        hovertemplate="%{y}: %{x:+.2f} M€<br>n=%{customdata[0]} · %{customdata[1]}<extra></extra>",
-    ))
+    for key, label, color, offset in (("direct", "Direct (all inputs)", t["primary"], -0.12),
+                                      ("total", "Total (football profile + region)", t["accent"], 0.12)):
+        variant = sh.get(key, sh)
+        rows = [r for r in variant["by_region"] if r["n"] >= 5]
+        order = {g: i for i, g in enumerate(regions)}
+        ci.add_trace(go.Scatter(
+            x=[r["mean_premium"] for r in rows], y=[order.get(r["region"], 0) + offset for r in rows],
+            mode="markers", name=label, marker={"size": 12, "color": color},
+            error_x={"type": "data", "symmetric": False,
+                     "array": [r["ci_high"] - r["mean_premium"] for r in rows],
+                     "arrayminus": [r["mean_premium"] - r["ci_low"] for r in rows], "color": color},
+            customdata=[[r["region"], r["n"], r["verdict"]] for r in rows],
+            hovertemplate="%{customdata[0]}: %{x:+.2f} M€<br>n=%{customdata[1]} · %{customdata[2]}"
+                          f"<extra>{label}</extra>",
+        ))
     ci.add_vline(x=0, line_color=t["axis"])
-    style_figure(ci, scheme, height=320)
+    style_figure(ci, scheme, height=360)
     ci.update_xaxes(title_text="Mean premium with 95% bootstrap CI, M€")
-    ci.update_yaxes(showgrid=False)
+    ci.update_yaxes(showgrid=False, tickmode="array", tickvals=list(range(len(regions))), ticktext=regions)
+    ci.update_layout(legend={"orientation": "h", "y": 1.12, "x": 0})
 
     imp = sh["region_feature_importance"]
     return dmc.Stack([
         how_it_works(
             "The audited model never sees region, so flipping region on it changes nothing: the 'blindness "
             "paradox' from notebook section 15. To ask what origin alone would be worth to a model trained on "
-            "this market's history, a shadow forest is trained with region one-hot inputs added, and every "
-            f"non-{sh['reference']} holdout player is re-labelled {sh['reference']} with all other inputs fixed.",
-            code="shadow: f_s(x, onehot(region))   trained like the primary (deflated target)\n"
+            "this market's history, shadow forests are trained with region one-hot inputs added, and every "
+            f"non-{sh['reference']} holdout player is re-labelled {sh['reference']} with all other inputs fixed. "
+            "Two shadows: the direct one keeps every input, so wage, reputation and market context have already "
+            "absorbed the region signal they carry, and its premium is a lower bound; the total one keeps only "
+            "the football profile, so region also stands in for those proxies. Each averages "
+            f"{len(sh.get('seeds', [0]))} seeds and may consider every column at each split, so the region "
+            "dummies are not starved by max_features = sqrt.",
+            code="shadow: f_s(x, onehot(region))   deflated target, max_features = 1.0, mean of 5 seeds\n"
                  f"premium_i = [ f_s(x_i, {sh['reference']}) − f_s(x_i, region_i) ] × season_scale",
             where="fta.techniques.shadow_counterfactual · notebook cell 56",
         ),
-        _two(section("Per-player premium of a West European label", "Each dot is a 2018 transfer.", _graph(hist)),
-             section("Mean premium per region", "Green rows meet n ≥ 30.", _graph(ci)), (7, 5)),
+        _two(section("Per-player premium of a West European label (direct shadow)", "Each dot is a 2018 transfer.",
+                     _graph(hist)),
+             section("Mean premium per region, both shadows", "95% bootstrap intervals over players.", _graph(ci)),
+             (7, 5)),
         _shadow_note(sh, imp),
     ], gap="lg")
 
 
 def _shadow_note(sh: dict, imp: dict):
-    text = (f"Across all re-labelled players the mean premium is {fmt_meur(sh['mean_premium'], True)}, and the "
-            f"region inputs take {sum(imp.values()) * 100:.1f}% of the shadow forest's split importance in total. ")
+    text = (f"Across all re-labelled players the direct shadow's mean premium is "
+            f"{fmt_meur(sh['mean_premium'], True)}"
+            + (f" (seed-to-seed spread per player {fmt_meur(sh['direct']['mean_seed_sd'])})" if "direct" in sh else "")
+            + f", and the region inputs take {sum(imp.values()) * 100:.1f}% of its split importance. ")
+    if "total" in sh:
+        text += (f"The total shadow, without wage, reputation or market context, gives "
+                 f"{fmt_meur(sh['total']['mean_premium'], True)}: ")
+        text += ("its intervals are wider because region then has to carry more and the forest has less to "
+                 "anchor on. " if sh["total"]["mean_premium"] is not None else "")
     clear = [r for r in sh["by_region"] if r["n"] >= 5 and r["ci_low"] is not None
              and (r["ci_low"] > 0 or r["ci_high"] < 0)]
     for r in clear:
@@ -748,22 +793,33 @@ def _explain(tech: dict, scheme: str):
     heat.update_yaxes(autorange="reversed", showgrid=False)
     heat.update_xaxes(showgrid=False)
 
-    pd_list = tech["pdp_ice"]
-    pdp = make_subplots(rows=2, cols=2, subplot_titles=[p["feature"] for p in pd_list],
+    ale_list = tech["ale"]
+    ale = make_subplots(rows=2, cols=2, subplot_titles=[p["feature"] for p in ale_list],
                         horizontal_spacing=0.08, vertical_spacing=0.16)
-    for k, p in enumerate(pd_list):
+    for k, p in enumerate(ale_list):
         r, c = divmod(k, 2)
-        for line in p["ice"]:
-            pdp.add_trace(go.Scatter(x=p["grid"], y=line, mode="lines", showlegend=False, hoverinfo="skip",
-                                     line={"color": t["muted"], "width": 1}, opacity=0.35), row=r + 1, col=c + 1)
-        pdp.add_trace(go.Scatter(x=p["grid"], y=p["average"], mode="lines", name="PDP (average)",
-                                 showlegend=k == 0, line={"color": t["primary"], "width": 4},
-                                 hovertemplate="%{x:.0f} → %{y:.1f} M€<extra>PDP</extra>"), row=r + 1, col=c + 1)
-    style_figure(pdp, scheme, height=560)
-    pdp.update_layout(margin={"t": 50})
-    for ann in pdp.layout.annotations:
+        ale.add_trace(go.Scatter(x=p["grid"], y=p["ale"], mode="lines+markers", name="ALE", showlegend=False,
+                                 line={"color": t["primary"], "width": 3, "shape": "linear"}, marker={"size": 5},
+                                 hovertemplate="%{x:.1f} → %{y:+.2f} M€<extra>ALE</extra>"), row=r + 1, col=c + 1)
+        ale.add_hline(y=0, line_color=t["axis"], line_width=1, row=r + 1, col=c + 1)
+    style_figure(ale, scheme, height=560)
+    ale.update_layout(margin={"t": 50})
+    for ann in ale.layout.annotations:
         ann.font = {"color": t["text_secondary"], "size": 13}
-    pdp.update_yaxes(title_text="M€", col=1)
+    ale.update_yaxes(title_text="M€ vs average", col=1)
+
+    groups = shp.get("groups", {})
+    gnames = sorted(groups, key=lambda g: groups[g]["mean_abs"])
+    grp = go.Figure(go.Bar(
+        x=[groups[g]["mean_abs"] for g in gnames], y=gnames, orientation="h",
+        marker={"color": t["primary"], "cornerradius": 4},
+        text=[f"{groups[g]['mean_abs']:.2f}" for g in gnames], textposition="outside", cliponaxis=False,
+        customdata=[", ".join(groups[g]["features"]) for g in gnames],
+        hovertemplate="<b>%{y}</b><br>mean |SHAP| %{x:.2f} M€<br>%{customdata}<extra></extra>",
+    ))
+    style_figure(grp, scheme, height=60 + 44 * max(len(gnames), 1))
+    grp.update_xaxes(title_text="Mean |sum of SHAP in group|, M€")
+    grp.update_yaxes(showgrid=False, automargin=True)
 
     return dmc.Stack([
         how_it_works(
@@ -781,8 +837,11 @@ def _explain(tech: dict, scheme: str):
                      _graph(bee)),
              section("Mean SHAP by region", "Does a feature lean on one region? Green raises, red lowers.",
                      _graph(heat))),
-        section("PDP and ICE", f"{len(pd_list[0]['ice'])} random holdout transfers per panel, 2018 fee scale.",
-                _graph(pdp)),
+        _two(section("SHAP by feature group", "Correlated inputs summed, so credit-sharing inside a group "
+                     "cannot hide how much the group matters.", _graph(grp)),
+             section("Accumulated local effects (ALE)",
+                     "Change in predicted fee vs the average, decile bins over 776 transfers, 2018 fee scale.",
+                     _graph(ale))),
         _explain_note(shp),
     ], gap="lg")
 

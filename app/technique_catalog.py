@@ -104,6 +104,9 @@ CATALOG = [
     Technique("residual-balancer", "Residual balancer", "Post-processing", "post", "rejected",
               "tabler:adjustments", "Does shifting each region by its training error close the gap?", "pair",
               "fta.techniques.residual_balancer"),
+    Technique("recalibration", "Linear recalibration", "Post-processing", "post", "rejected",
+              "tabler:arrows-diagonal", "Does undoing the forest's compression change the gap?", "pair",
+              "fta.techniques.linear_recalibration"),
     Technique("verdict-rule", "Bootstrap intervals + minimum support", "Evaluation", "verdict", "shipped",
               "tabler:chart-candle", "Is a regional gap a finding, or sampling noise?", "verdict_rule",
               "fta.fairness.build_scorecard · group_residual_table"),
@@ -119,9 +122,9 @@ CATALOG = [
     Technique("shadow-model", "Shadow model swap", "Counterfactual", "report", "diagnostic", "tabler:ghost-2",
               "What would origin alone be worth to a model allowed to see it?", "diagnostic",
               "fta.techniques.shadow_counterfactual"),
-    Technique("shap-pdp", "SHAP and PDP / ICE", "Explainability", "report", "diagnostic", "tabler:chart-bar",
+    Technique("shap-pdp", "SHAP and ALE", "Explainability", "report", "diagnostic", "tabler:chart-bar",
               "Which inputs move the price, and does that differ by region?", "diagnostic",
-              "fta.techniques.shap_summary · pdp_ice"),
+              "fta.techniques.shap_summary · ale_summary"),
 ]
 BY_SLUG = {t.slug: t for t in CATALOG}
 
@@ -152,7 +155,7 @@ DIAGNOSTIC_ROLE = {
 MECHANISM = {
     "temporal-split": _split, "inverse-frequency-weights": _reweighting, "league-error-weights": _reweighting,
     "conservative-forest": _frontier, "hierarchical-model": _hierarchy, "residual-balancer": _hierarchy,
-    "conformal": _conformal, "simpson": _simpson, "calibration": _calibration, "shadow-model": _shadow,
+    "conformal": _conformal, "recalibration": _calibration, "simpson": _simpson, "calibration": _calibration, "shadow-model": _shadow,
     "shap-pdp": _explain,
 }
 
@@ -325,10 +328,11 @@ def story(slug: str, tech: dict) -> tuple[str, str, str]:
             f"The original ten factors score RMSE {w['rmse']:.2f} M€ and gap {fmt_meur(w['max_gap'])} on 2018; "
             f"the cross-validated set scores {o['rmse']:.2f} and {fmt_meur(o['max_gap'])}. It adds "
             f"{', '.join(added)} and drops {', '.join(dropped)}. The choice was made on rolling-origin CV inside "
-            "2015-17, so 2018 confirms it rather than picks it. Dropping Passport_Premium also removes the one "
-            "explicit nationality flag from the inputs."), "good" if o["rmse"] < w["rmse"] else "info")
+            "2015-17 with a one-SE rule (ties broken by the smaller region-vs-rest gap), so 2018 confirms it rather "
+            "than picks it. Adding Passport_Premium scores within one SE of the best, but nationality-derived "
+            "inputs are not auto-selected, so the one explicit nationality flag stays out."), "good" if o["rmse"] < w["rmse"] else "info")
     if slug in ("inverse-frequency-weights", "league-error-weights", "conservative-forest"):
-        base = "its unweighted twin (min_samples_leaf=1)" if slug == "inverse-frequency-weights" else "the primary"
+        base = "the audited model"
         d_rmse = o["rmse"] - w["rmse"]
         text = (f"Against {base}, it {_gap_word(w, o)} and moves RMSE by {d_rmse:+.2f} M€; the verdict stays "
                 f"{o['status']}." if w["status"] == o["status"] else
@@ -345,8 +349,25 @@ def story(slug: str, tech: dict) -> tuple[str, str, str]:
         elif slug == "league-error-weights":
             text += "Not adopted: the gain is within noise and it costs accuracy."
         else:
+            prim = _primary(tech)
+            cons = next((m for m in tech["models"] if m["model"] == "rf_conservative"), None)
+            if cons is not None and "pred_sd" in cons:
+                text += (f"It is a tuning change, not a fairness method: larger leaves compress predictions (spread "
+                         f"{cons['pred_sd']:.1f} vs {prim['pred_sd']:.1f} M€ for the audited model, actual fees "
+                         f"{prim['actual_sd']:.1f}), which pulls every region's mean toward the middle and shrinks "
+                         "gaps mechanically. ")
             text += "Not adopted: smoothing the forest costs accuracy for a gap change inside noise."
         return ("Measured, and not adopted", text, "info")
+    if slug == "recalibration":
+        r = tech.get("recalibration", {})
+        return ("Better accuracy, same gap: a calibration fix, not a fairness one", (
+            f"The audited forest's out-of-bag predictions are too compressed: a line fitted to them gives slope "
+            f"{r.get('slope', float('nan')):.2f} (1 would be calibrated), so the forest under-prices dear players "
+            f"and over-prices cheap ones. Stretching every prediction by that line moves RMSE "
+            f"{w['rmse']:.2f} → {o['rmse']:.2f} M€ and the largest gap {fmt_meur(w['max_gap'])} → "
+            f"{fmt_meur(o['max_gap'])}: {o['status']}. The stretch is the same for every region, so it cannot "
+            "close a regional gap. Not adopted as the audited model, to keep the audited predictions those of "
+            "the forest itself; reported because it shows the compression is global."), "info")
     if slug in ("hierarchical-model", "residual-balancer"):
         under = o["max_gap"] <= thr
         return ("Closes the gap, at a price the audit will not pay by default", (
@@ -355,7 +376,8 @@ def story(slug: str, tech: dict) -> tuple[str, str, str]:
             "model because it needs each player's region at prediction time, which is explicit disparate "
             "treatment, and its correction is learned from 2015-17 offsets that one season of agreement does not "
             "show will repeat. It is the strongest evidence in the audit that the gap is a regional offset a "
-            "model could remove, if that policy were chosen."), "warn")
+            "model could remove, if that policy were chosen."
+            + (_balancer_stability_text(tech) if slug == "residual-balancer" else "")), "warn")
     if slug == "verdict-rule":
         v = imp["verdict_rule"]
         nw, nv = v["without"], v["with"]
@@ -366,21 +388,41 @@ def story(slug: str, tech: dict) -> tuple[str, str, str]:
             f"Read off point estimates over every group with n ≥ 5, as the notebook did, the verdict is "
             f"{nw['status']}: the largest gap is {fmt_meur(nw['max_gap'])} for {nw['worst_group']} "
             f"(n = {nw['worst_n']}), against a {v['threshold']:.1f} M€ threshold. The audit's rule counts only the "
-            f"{nv['groups_counted']} groups with n ≥ 30, and calls a breach a finding only if its 95% bootstrap "
-            f"interval excludes the global mean residual ({v['global_mean_residual']:+.2f} M€). The breaching group "
-            f"({br}) does not clear it, so the verdict is {nv['status']}. Same model, same predictions: the rule "
-            "alone changes the conclusion."), "warn")
+            f"{nv['groups_counted']} groups with n ≥ 30, measures each group against the rest of the holdout "
+            "(not against an overall mean the group itself pulls), and calls a breach a finding only if the "
+            "BCa bootstrap interval of that gap, widened for the number of groups tested, excludes zero. The "
+            f"breaching groups ({br}) do not clear it, so the verdict is {nv['status']}. Same model, same "
+            "predictions: the rule alone changes the conclusion."), "warn")
     if slug == "conformal":
         c = imp["conformal"]
         lv = int(c["level"] * 100)
+        top_w, top_r = c["without"]["by_band"][-1]["coverage"], c["with"]["by_band"][-1]["coverage"]
         return ("The interval shipped with every prediction", (
-            f"An interval built from the forest's in-sample residuals promises {lv}% and covers "
-            f"{fmt_pct(c['without']['coverage'])} of 2018 transfers (mean width "
-            f"{fmt_meur(c['without']['mean_width'], digits=1)}): a forest fits its own training rows closely, so "
-            f"those residuals understate its error. Out-of-bag residuals cover {fmt_pct(c['with']['coverage'])} at "
-            f"width {fmt_meur(c['with']['mean_width'], digits=1)}. The same construction gives the 80% interval on "
-            "the Explore a prediction page."), "good")
+            f"Built from the forest's in-sample residuals, a {lv}% interval covers "
+            f"{fmt_pct(c['in_sample']['coverage'])} of 2018 transfers: a forest fits its own rows closely. "
+            f"Out-of-bag residuals fix the level: a constant ± band covers {fmt_pct(c['without']['coverage'])}, "
+            f"but it over-covers cheap players, covers {fmt_pct(top_w, 0)} of the most expensive fifth, and puts "
+            f"the lower bound at 0 for {c['without']['zero_lower_bounds']} of 191 transfers. The audited interval "
+            "scales with the prediction (out-of-bag relative errors |y − f| / f), so it is narrow for a 5 M€ "
+            f"player and wide for a 60 M€ one: {fmt_pct(c['with']['coverage'])} overall, {fmt_pct(top_r, 0)} for "
+            f"the top fifth, mean width {fmt_meur(c['with']['mean_width'], digits=1)}, "
+            f"{c['with']['zero_lower_bounds']} zero floors. The same construction gives the 80% interval on the "
+            "Explore a prediction page."), "good")
     return ("Changes no prediction", DIAGNOSTIC_ROLE[slug], "info")
+
+
+def _balancer_stability_text(tech: dict) -> str:
+    stab = tech.get("balancer_stability") or []
+    flips = []
+    for region in sorted({r["region"] for r in stab}):
+        signs = {(r["mean_residual"] > 0) - (r["mean_residual"] < 0) for r in stab if r["region"] == region and r.get("n", 30) >= 10}
+        if len(signs) > 1:
+            flips.append(region)
+    if not flips:
+        return ""
+    return (f" Season by season the offsets it learns are not stable: {', '.join(flips)} switch sign between "
+            "2015, 2016 and 2017, so the correction is shrunk toward zero (n / (n + 30)), and it optimises the "
+            "same statistic the scorecard grades, which makes its PASS close to automatic.")
 
 
 def headline(slug: str, tech: dict) -> str:
@@ -395,7 +437,8 @@ def headline(slug: str, tech: dict) -> str:
         return f"verdict {v['without']['status']} → {v['with']['status']} on the same predictions"
     if slug == "conformal":
         c = imp["conformal"]
-        return f"90% coverage {fmt_pct(c['without']['coverage'], 0)} → {fmt_pct(c['with']['coverage'], 0)}"
+        return (f"90% coverage {fmt_pct(c['in_sample']['coverage'], 0)} in-sample → "
+                f"{fmt_pct(c['with']['coverage'], 0)} relative OOB · top fifth {fmt_pct(c['with']['by_band'][-1]['coverage'], 0)}")
     return "diagnostic · changes no prediction"
 
 
@@ -421,20 +464,24 @@ def impact_panel(t: Technique, tech: dict, scheme: str):
                 compare_tile("Groups that count", str(v["without"]["groups_counted"]), str(v["with"]["groups_counted"])),
                 compare_tile("Largest gap counted", f"{v['without']['max_gap']:.2f}", f"{v['with']['max_gap']:.2f} M€"),
             ], cols={"base": 1, "sm": 3}, spacing="md"),
-            _two(section("Every region's gap against the bar", "Whiskers: 95% bootstrap interval, minus the global "
-                         "mean. Grey: n < 30, cannot count.", _graph(_verdict_chart(tech, scheme))), role, (7, 5)),
+            _two(section("Every region's gap against the bar", "Gap to the rest of the holdout. Whiskers: BCa "
+                         "interval, Bonferroni-adjusted. Grey: n < 30, cannot count.",
+                         _graph(_verdict_chart(tech, scheme))), role, (7, 5)),
         ], gap="md")
     if t.impact == "conformal":
         c = imp["conformal"]
         return dmc.Stack([
             dmc.SimpleGrid([
-                compare_tile("Coverage, 90% promised", fmt_pct(c["without"]["coverage"]), fmt_pct(c["with"]["coverage"]),
-                             _delta(abs(c["without"]["coverage"] - c["level"]) * 100,
+                compare_tile("Coverage, 90% promised", fmt_pct(c["in_sample"]["coverage"]), fmt_pct(c["with"]["coverage"]),
+                             _delta(abs(c["in_sample"]["coverage"] - c["level"]) * 100,
                                     abs(c["with"]["coverage"] - c["level"]) * 100, True, " pts from target", 1)),
-                compare_tile("Mean width", fmt_meur(c["without"]["mean_width"], digits=1),
-                             fmt_meur(c["with"]["mean_width"], digits=1)),
-            ], cols={"base": 1, "sm": 2}, spacing="md"),
-            _two(section("Coverage by region", "In-sample residuals (grey) against out-of-bag (green).",
+                compare_tile("Coverage, most expensive fifth", fmt_pct(c["without"]["by_band"][-1]["coverage"]),
+                             fmt_pct(c["with"]["by_band"][-1]["coverage"]), "constant ± band → relative"),
+                compare_tile("Lower bound at 0 €", str(c["without"]["zero_lower_bounds"]),
+                             str(c["with"]["zero_lower_bounds"]), "constant ± band → relative"),
+            ], cols={"base": 1, "sm": 3}, spacing="md"),
+            _two(section("Coverage by predicted-fee fifth", "Grey: in-sample residuals. Light: constant band from "
+                         "out-of-bag residuals. Green: relative out-of-bag interval (audited).",
                          _graph(_coverage_chart(c, scheme))), role, (7, 5)),
         ], gap="md")
     return role
@@ -444,7 +491,6 @@ def _verdict_chart(tech: dict, scheme: str) -> go.Figure:
     t = tokens(scheme)
     v = tech["impact"]["verdict_rule"]
     primary = _primary(tech)
-    gm = v["global_mean_residual"]
     rows = sorted((r for r in primary["regions"] if r["n"] >= 5), key=lambda r: r["residual_gap"])
     thr = v["threshold"]
     fig = go.Figure()
@@ -456,8 +502,10 @@ def _verdict_chart(tech: dict, scheme: str) -> go.Figure:
         x=[r["residual_gap"] for r in rows], y=[f"{r['group']} (n={r['n']})" for r in rows], mode="markers",
         marker={"size": 14, "color": [t["primary"] if c else t["muted"] for c in counts]},
         error_x={"type": "data", "symmetric": False,
-                 "array": [r["residual_ci_high"] - gm - r["residual_gap"] for r in rows],
-                 "arrayminus": [r["residual_gap"] - (r["residual_ci_low"] - gm) for r in rows],
+                 "array": [(r["gap_ci_high"] - r["residual_gap"]) if r["gap_ci_high"] is not None else 0
+                           for r in rows],
+                 "arrayminus": [(r["residual_gap"] - r["gap_ci_low"]) if r["gap_ci_low"] is not None else 0
+                                for r in rows],
                  "color": t["text_secondary"], "thickness": 1.5},
         hovertemplate="%{y}: gap %{x:+.2f} M€<extra></extra>", showlegend=False,
     ))
@@ -465,7 +513,7 @@ def _verdict_chart(tech: dict, scheme: str) -> go.Figure:
     fig.add_annotation(x=thr, y=1, yref="paper", text=f"±{thr:.1f} M€ threshold", showarrow=False,
                        xanchor="left", font={"color": t["negative"], "size": 11})
     style_figure(fig, scheme, height=120 + 60 * len(rows))
-    fig.update_xaxes(title_text="Gap to the global mean residual, M€")
+    fig.update_xaxes(title_text="Mean residual minus the rest of the holdout, M€")
     fig.update_yaxes(showgrid=False)
     return fig
 
@@ -473,17 +521,22 @@ def _verdict_chart(tech: dict, scheme: str) -> go.Figure:
 def _coverage_chart(c: dict, scheme: str) -> go.Figure:
     t = tokens(scheme)
     fig = go.Figure()
-    for key, label, color in (("without", "in-sample residuals", t["muted"]), ("with", "out-of-bag (conformal)",
-                                                                              t["primary"])):
-        rows = c[key]["by_region"]
-        fig.add_trace(go.Bar(x=[r["region"] for r in rows], y=[r["coverage"] for r in rows], name=label,
+    names = ["cheapest", "2nd", "3rd", "4th", "most expensive"]
+    for key, label, color in (("in_sample", "in-sample residuals", t["muted"]),
+                              ("without", "constant band, OOB", t["series3"]),
+                              ("with", "relative, OOB (audited)", t["primary"])):
+        rows = c[key]["by_band"]
+        fig.add_trace(go.Bar(x=[names[r["band"]] if r["band"] < len(names) else str(r["band"]) for r in rows],
+                             y=[r["coverage"] for r in rows], name=label,
                              marker={"color": color, "cornerradius": 4},
-                             customdata=[r["n"] for r in rows],
-                             hovertemplate="%{x}: %{y:.0%} (n=%{customdata})<extra>" + label + "</extra>"))
+                             customdata=[[r["n"], r["mean_width"]] for r in rows],
+                             hovertemplate="%{x} fifth: %{y:.0%} (n=%{customdata[0]}, width "
+                                           "%{customdata[1]:.1f} M€)<extra>" + label + "</extra>"))
     fig.add_hline(y=c["level"], line_dash="dot", line_color=t["text_secondary"],
                   annotation_text=f"promised {int(c['level'] * 100)}%", annotation_position="right")
     style_figure(fig, scheme, height=360)
-    fig.update_layout(barmode="group", margin={"r": 90})
+    fig.update_layout(barmode="group", margin={"r": 90}, legend={"orientation": "h", "y": 1.12, "x": 0})
+    fig.update_xaxes(title_text="Predicted fee fifth, 2018 holdout")
     fig.update_yaxes(tickformat=".0%", range=[0, 1.05])
     return fig
 
@@ -545,47 +598,83 @@ def _deflation_mechanism(tech: dict, scheme: str):
 def _selection_mechanism(tech: dict, scheme: str):
     t = tokens(scheme)
     try:
-        ms = data.model_selection()
+        ms_all = data.model_selection()
     except data.ResultsMissing as exc:
         return callout("Model-selection results not found", str(exc), "warn")
-    ms = ms[ms["stage"] == "features"].sort_values("cv_mae", ascending=False)
-    chosen = {"ten": t["muted"], "extended": t["primary"]}
-    fig = go.Figure(go.Bar(
-        y=ms["features"], x=ms["cv_mae"], orientation="h",
-        marker={"color": [chosen.get(f, t["series3"]) for f in ms["features"]], "cornerradius": 3},
-        customdata=ms[["cv_max_region_gap", "fold_mae"]].to_numpy(),
-        hovertemplate="<b>%{y}</b><br>CV MAE %{x:.2f} M€ · folds %{customdata[1]}<br>"
-                      "CV max regional gap %{customdata[0]:.2f}<extra></extra>",
-    ))
-    style_figure(fig, scheme, height=80 + 34 * len(ms))
-    lo = ms["cv_mae"].min()
-    fig.update_xaxes(title_text="Cross-validated MAE, M€ (train 2015 → 2016; 2015-16 → 2017)",
-                     range=[lo * 0.97, ms["cv_mae"].max() * 1.01])
-    fig.update_yaxes(showgrid=False)
+    has_se = "mae_se_vs_best" in ms_all.columns
+    figs = []
+    for stage, label in (("features", "features"), ("model", "model")):
+        ms = ms_all[ms_all["stage"] == stage].copy()
+        if ms.empty:
+            continue
+        ms["label"] = ms["features"] if stage == "features" else ms["model"] + " · " + ms["target"]
+        ms = ms.sort_values("cv_mae", ascending=False)
+        colors = []
+        for r in ms.itertuples():
+            if has_se and r.selected:
+                colors.append(t["primary"])
+            elif has_se and r.within_1se:
+                colors.append(t["series3"])
+            else:
+                colors.append(t["muted"])
+        fig = go.Figure(go.Bar(
+            y=ms["label"], x=ms["cv_mae"], orientation="h",
+            marker={"color": colors, "cornerradius": 3},
+            error_x={"type": "data", "array": ms["mae_se_vs_best"].tolist(), "color": t["text_secondary"],
+                     "thickness": 1.2} if has_se else None,
+            customdata=ms[["cv_gap_vs_rest" if has_se else "cv_max_region_gap", "fold_mae"]].to_numpy(),
+            hovertemplate="<b>%{y}</b><br>CV MAE %{x:.2f} M€ · folds %{customdata[1]}<br>"
+                          "CV region-vs-rest gap %{customdata[0]:.2f}<extra></extra>",
+        ))
+        style_figure(fig, scheme, height=80 + 34 * len(ms))
+        fig.update_xaxes(title_text="Cross-validated MAE, M€ (whisker: paired SE vs the best)",
+                         range=[ms["cv_mae"].min() * 0.96, ms["cv_mae"].max() * 1.02])
+        fig.update_yaxes(showgrid=False, automargin=True)
+        figs.append((label, ms, fig))
+    notes = []
+    if has_se:
+        for label, ms, _ in figs:
+            sel = ms[ms["selected"]]
+            ship = ms[ms["shipped"]] if "shipped" in ms else ms.iloc[0:0]
+            if len(sel) and len(ship) and sel.index[0] != ship.index[0]:
+                notes.append(f"At the {label} stage the rule picks {sel['label'].iloc[0]} and the audited model "
+                             f"uses {ship['label'].iloc[0]}: both are within one SE, so the difference is a recorded "
+                             "decision (keeping the forest the rest of the audit is built on), not a CV result.")
+            elif len(sel):
+                notes.append(f"At the {label} stage the rule picks {sel['label'].iloc[0]}, which is what ships.")
     return dmc.Stack([
         how_it_works(
-            "Features were chosen by rolling-origin cross-validation inside the training seasons: fit on 2015, "
-            "score 2016; fit on 2015-16, score 2017. The 2018 holdout played no part. A candidate had to beat the "
-            "gap between folds to be kept, which is why the passport flag stays out.",
-            code="cv_mae = mean( MAE(2015 → 2016), MAE(2015-16 → 2017) )",
+            "Features and model were chosen by rolling-origin cross-validation inside the training seasons: fit on "
+            "2015, score 2016; fit on 2015-16, score 2017. The 2018 holdout played no part. Two folds give no "
+            "usable fold-to-fold error, so each candidate's MAE gets a paired standard error against the best over "
+            "the ~390 validation transfers. Candidates within one SE of the best are tied on accuracy; among them "
+            "the smallest region-vs-rest gap wins. A candidate that adds a nationality-derived input (the passport "
+            "flag) is scored but never auto-selected.",
+            code="cv_mae = mean( MAE(2015 → 2016), MAE(2015-16 → 2017) )\n"
+                 "SE_c = sd_i( |e_c,i| − |e_best,i| ) / √n      tied ⇔ cv_mae_c − cv_mae_best ≤ SE_c\n"
+                 "selected = argmin_{tied, eligible} max_g |mean resid(g) − mean resid(rest)|",
             where="scripts/select_model.py → results/model_selection.csv",
         ),
-        section("Every candidate feature set", "Grey: the original ten factors. Green: the set the audited model "
-                "uses.", _graph(fig)),
+        *([callout("What the rule decided", " ".join(notes), "info")] if notes else []),
+        _two(*[section(f"Candidates, {label} stage", "Green: selected by the one-SE rule. Light: within one SE. "
+                       "Grey: worse than the best by more than one SE.", _graph(fig)) for label, _, fig in figs])
+        if len(figs) == 2 else section("Candidates", None, _graph(figs[0][2])),
     ], gap="lg")
 
 
 def _verdict_mechanism(tech: dict, scheme: str):
     cfg = data.scorecard()["audit_config"]
     return how_it_works(
-        f"Every group statistic carries a {int(cfg['confidence_level'] * 100)}% percentile bootstrap interval over "
-        f"{cfg['bootstrap_samples']:,} resamples, and a group counts toward the verdict only with n ≥ "
-        f"{cfg['min_support']}. A gap above the threshold is a FAIL only if that group's interval excludes the "
-        "global mean residual; above the threshold but inside it is UNDETERMINED. The protocol declared both "
-        "rules from the start; the notebook implemented neither.",
-        code="gap(g) = mean_resid(g) − mean_resid(all)          counted ⇔ n_g ≥ 30\n"
-             "FAIL ⇔ ∃ counted g: |gap(g)| > threshold  ∧  CI_95(mean_resid(g)) ∌ mean_resid(all)",
-        where="fta.fairness.bootstrap_ci · group_residual_table · build_scorecard",
+        f"Each group is compared with the rest of the holdout, not with an overall mean it helps make up (West "
+        f"Europe is 57% of the holdout). The gap gets a BCa bootstrap interval over {cfg['bootstrap_samples']:,} "
+        f"resamples at level 1 − 0.05 / k, where k is the number of groups with n ≥ {cfg['min_support']} "
+        "(Bonferroni), and only those groups count toward the verdict. A gap above the threshold is a FAIL only "
+        "if its adjusted interval excludes zero; above the threshold but containing zero is UNDETERMINED. The "
+        "protocol declared the support and interval rules from the start; the notebook implemented neither. The "
+        "gap is also reported relative to the mean fee, so a 2.6 M€ gap reads as about 18% of a typical fee.",
+        code="gap(g) = mean_resid(g) − mean_resid(not g)          counted ⇔ n_g ≥ 30\n"
+             "FAIL ⇔ ∃ counted g: |gap(g)| > threshold  ∧  0 ∉ BCa_{1−0.05/k}(gap(g))",
+        where="fta.fairness.bootstrap_diff_ci · group_residual_table · build_scorecard",
     )
 
 

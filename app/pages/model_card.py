@@ -52,8 +52,8 @@ def layout(**_):
                                "never seen in training"],
                 ["Holdout accuracy", f"MAE {fmt_meur(primary['mae'])} · RMSE {fmt_meur(primary['rmse'])} · "
                                      f"R² {primary['r2']:.2f}"],
-                ["Prediction interval", f"{int(ex.interval_level * 100)}% split-conformal, from out-of-bag "
-                                        f"residuals. Holdout coverage {fmt_pct(ex.holdout_coverage)}"],
+                ["Prediction interval", f"{int(ex.interval_level * 100)}% split-conformal on relative "
+                                        "out-of-bag errors (width scales with the fee). Holdout coverage {fmt_pct(ex.holdout_coverage)}"],
                 ["Fairness verdict", f"{card['verdict']}: {primary['basis']}"],
             ],
         ),

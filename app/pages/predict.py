@@ -42,7 +42,8 @@ def layout(**_):
                         dmc.GridCol(player_select("predict-player"), span={"base": 12, "md": 8}),
                         dmc.GridCol(
                             dmc.Text(
-                                f"Ranges are {int(ex.interval_level * 100)}% prediction intervals. On the "
+                                f"Ranges are {int(ex.interval_level * 100)}% prediction intervals that scale with the "
+                                "predicted fee (a percentage either side). On the "
                                 f"held-out season they contained the real fee "
                                 f"{fmt_pct(ex.holdout_coverage)} of the time.",
                                 size="sm", c="dimmed"),

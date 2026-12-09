@@ -31,11 +31,11 @@ MODEL_LABELS = {
 VERDICT_MEANING = {
     "PASS": "A PASS here means no disparity was detected at this sample size. It does not mean the "
             "model is proven fair.",
-    "UNDETERMINED": "UNDETERMINED means a group's point estimate breaches a threshold but its interval "
-                    "still contains the global mean: the gap may be real, and this sample cannot tell. "
-                    "It is not a pass.",
-    "FAIL": "A FAIL means an adequately-powered group's interval excludes the global mean by more "
-            "than the threshold.",
+    "UNDETERMINED": "UNDETERMINED means a group's gap to the rest of the holdout breaches the threshold "
+                    "but its adjusted interval still contains zero: the gap may be real, and this sample "
+                    "cannot tell. It is not a pass.",
+    "FAIL": "A FAIL means an adequately-powered group's gap to the rest exceeds the threshold and its "
+            "adjusted interval excludes zero.",
 }
 
 
@@ -123,7 +123,8 @@ def layout(**_):
                 dmc.Text(
                     f"The global mean residual is {fmt_meur(global_res, signed=True)}. Any error the "
                     "model makes for everyone is a calibration problem, not a fairness one, so each "
-                    "region is compared with the global mean, not with zero."
+                    "region is compared with the rest of the holdout, not with zero. The interval of that "
+                    "gap is BCa and widened for the number of regions tested."
                 ),
                 dmc.Text(
                     f"Only {len(conclusive)} region(s) "
