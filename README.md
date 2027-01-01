@@ -1,5 +1,7 @@
 # Football Transfer Fee Model: A Fairness Audit
 
+## About
+
 A fairness audit of a Random Forest model that predicts football transfer fees —
 measuring whether its errors fall evenly across player nationality, origin region
 and league, and whether the bias can be corrected without wrecking accuracy.
